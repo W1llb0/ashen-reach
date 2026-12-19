@@ -52,8 +52,9 @@ export class UI {
     this.screens.ascent = $('#screen-ascent');
     this.screens.fsios = $('#screen-fsios');
     this.buildHelp();
+    this.gameChrome();
     ascent.load();
-    this.ascTab = 'tree';
+    this.ascTab = 'home';
     this.buyMode = 1;
 
     $('#abilityBtn').addEventListener('click', () => {
@@ -84,7 +85,7 @@ export class UI {
   show(name) {
     for (const [k, el] of Object.entries(this.screens)) el.classList.toggle('visible', k === name);
     this.current = name;
-    if (name === 'select') this.startPreview();
+    if (name === 'select' || name === 'ascent') this.startPreview();
     else this.stopPreview();
   }
 
@@ -128,6 +129,37 @@ export class UI {
     } else if (this.current === 'help' && e.code === 'Escape') {
       this.show('menu');
     }
+  }
+
+  // Игровые детали: золотые уголки у всех рамок и звук при наведении на кнопки
+  gameChrome() {
+    const corners = (root) =>
+      root.querySelectorAll('.panel:not([data-fc]), .frame:not([data-fc])').forEach((p) => {
+        p.dataset.fc = 1;
+        for (const c of ['tl', 'tr', 'bl', 'br']) {
+          const sp = document.createElement('span');
+          sp.className = 'fc ' + c;
+          p.appendChild(sp);
+        }
+      });
+    const mo = new MutationObserver((list) => {
+      for (const m of list) if (m.target.nodeType === 1) corners(m.target);
+    });
+    for (const el of Object.values(this.screens)) {
+      corners(el);
+      mo.observe(el, { childList: true, subtree: true });
+    }
+    let last = 0, lastEl = null;
+    document.addEventListener('pointerover', (e) => {
+      const b = e.target.closest && e.target.closest('button');
+      if (!b || b === lastEl || b.disabled || e.pointerType === 'touch') return;
+      lastEl = b;
+      const now = performance.now();
+      if (now - last > 70) {
+        last = now;
+        audio.play('hover');
+      }
+    });
   }
 
   click(fn) {
@@ -242,17 +274,29 @@ export class UI {
   buildSelect() {
     const el = $('#screen-select');
     this.screens.select = el;
+    this.selTab = this.selTab || 'weapon';
     el.innerHTML = `
-      <div class="select-wrap">
-        <div class="select-head">
+      <div class="sel">
+        <div class="sel-top">
           <button class="btn btn-ghost btn-sm" data-act="back">← Назад</button>
-          <h2>Выбери героя</h2>
-          <div class="spacer"></div>
+          <div class="sel-title"><div class="lu-kicker">Пепельный Предел</div><h2>Выбор героя</h2></div>
+          <div class="sel-spacer"></div>
         </div>
-        <div class="heroes"></div>
-        <div class="hero-detail panel"></div>
+        <div class="sel-main">
+          <div class="sel-stage">
+            <div class="stage-floor"></div>
+            <div class="hd-preview"></div>
+            <div class="stage-name"></div>
+          </div>
+          <div class="sel-panel panel"></div>
+        </div>
+        <div class="sel-bottom">
+          <div class="heroes"></div>
+          <button class="btn btn-primary sel-go" data-act="start">${icon('sword', 22)} В бой</button>
+        </div>
       </div>`;
     el.querySelector('[data-act=back]').onclick = () => this.click(() => this.show('menu'));
+    el.querySelector('[data-act=start]').onclick = () => this.startRun();
     const list = $('.heroes', el);
     list.innerHTML = CHARACTERS.map(
       (c, i) => `
@@ -260,7 +304,6 @@ export class UI {
         <span class="hero-key">${i + 1}</span>
         <img class="hero-img" alt="" />
         <span class="hero-name">${c.name}</span>
-        <span class="hero-title">${c.title}</span>
       </button>`
     ).join('');
     list.querySelectorAll('.hero').forEach((b) => {
@@ -280,33 +323,36 @@ export class UI {
     const c = charById(id);
     const wid = this.weaponOf(id);
     const rec = this.game.records[id];
+    // портреты оружия рисуются до карточек, чтобы сразу попасть в разметку
+    if (this.preview) {
+      if (!this.weaponThumbs) this.weaponThumbs = {};
+      if (!this.weaponThumbs[id]) this.weaponThumbs[id] = this.preview.weaponThumbs(id);
+    }
     const bar = (label, v) => `<div class="stat"><span>${label}</span><div class="pips">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= v ? 'on' : ''}"></i>`).join('')}</div></div>`;
-    $('.hero-detail', el).style.setProperty('--c', c.color);
-    $('.hero-detail', el).style.setProperty('--c2', c.color2);
-    $('.hero-detail', el).innerHTML = `
-      <div class="hd-top">
-        <div class="hd-preview"></div>
-        <div class="hd-info">
-          <div class="hd-title">${c.title} · ${c.role}</div>
-          <h3>${c.name}</h3>
-          <p class="hd-lore">${c.lore}</p>
-          <div class="stats">
-            ${bar('Здоровье', c.stats.hp)}${bar('Скорость', c.stats.speed)}${bar('Урон', c.stats.damage)}${bar('Сложность', c.stats.difficulty)}
-          </div>
-        </div>
-      </div>
-      <div class="sect hd-sect">Оружие похода</div>
-      <div class="weapon-pick">${c.weapons.map((w) => this.weaponCard(c, w, w.id === wid)).join('')}</div>
-      <div class="hd-abilities two">
-        <div class="ab">${icon('star', 22)}<div><b>${c.passive.name}</b><span>${c.passive.desc}</span></div></div>
-        <div class="ab ab-main">${icon(c.ability.icon, 22)}<div><b>${c.ability.name} <em>${c.ability.cd} сек.</em></b><span>${c.ability.desc}</span></div></div>
-      </div>
-      <div class="branches">${c.branches.map((b) => `<div class="branch">${icon(b.icon, 18)}<div><b>Путь: ${b.name}</b><span>${b.desc}</span></div></div>`).join('')}</div>
-      <div class="hd-foot">
-        <div class="hd-rec">${rec ? `Слава: <b>${formatNum(rec.score)}</b> · волна ${rec.wave || 0}/20${rec.wins ? ` · побед: ${rec.wins}` : ''}` : 'Этим героем ещё не играли'}</div>
-        <button class="btn btn-primary" data-act="start">${icon('sword', 20)} В бой</button>
+    el.querySelector('.sel').style.setProperty('--c', c.color);
+    el.querySelector('.sel').style.setProperty('--c2', c.color2);
+    $('.stage-name', el).innerHTML = `
+      <div class="hd-title">${c.title}</div>
+      <h3>${c.name}</h3>
+      <div class="sel-role">${c.role}</div>
+      <div class="stats">${bar('Здоровье', c.stats.hp)}${bar('Скорость', c.stats.speed)}${bar('Урон', c.stats.damage)}${bar('Сложность', c.stats.difficulty)}</div>`;
+    const tabs = [['weapon', 'sword', 'Оружие'], ['skills', 'burst', 'Умения'], ['paths', 'split', 'Пути'], ['lore', 'book', 'История']];
+    let body = '';
+    if (this.selTab === 'weapon') body = `<div class="weapon-pick">${c.weapons.map((w) => this.weaponCard(c, w, w.id === wid)).join('')}</div>`;
+    else if (this.selTab === 'skills')
+      body = `<div class="hd-abilities two">
+        <div class="ab">${icon('star', 24)}<div><small>Особенность</small><b>${c.passive.name}</b><span>${c.passive.desc}</span></div></div>
+        <div class="ab ab-main">${icon(c.ability.icon, 24)}<div><small>Способность · ${c.ability.cd} сек.</small><b>${c.ability.name}</b><span>${c.ability.desc}</span></div></div>
       </div>`;
-    $('[data-act=start]', el).onclick = () => this.startRun();
+    else if (this.selTab === 'paths') body = `<p class="sel-note">За уровни герой получает дары. Дары одного пути складываются в билд, а после двух даров открывается его вершина.</p><div class="branches">${c.branches.map((b) => `<div class="branch">${icon(b.icon, 22)}<div><b>${b.name}</b><span>${b.desc}</span></div></div>`).join('')}</div>`;
+    else body = `<p class="hd-lore">${c.lore}</p><div class="sel-rec">${rec ? `${icon('crown', 16)} Слава: <b>${formatNum(rec.score)}</b> · волна ${rec.wave || 0}/20${rec.wins ? ` · побед: ${rec.wins}` : ''}` : `${icon('star', 16)} Этим героем ещё не играли`}</div>`;
+    $('.sel-panel', el).innerHTML = `
+      <div class="tabs sel-tabs">${tabs.map(([k, ic, n]) => `<button class="tab ${this.selTab === k ? 'on' : ''}" data-stab="${k}">${icon(ic, 16)}<span>${n}</span></button>`).join('')}</div>
+      <div class="sel-body">${body}</div>`;
+    el.querySelectorAll('[data-stab]').forEach((b) => (b.onclick = () => this.click(() => {
+      this.selTab = b.dataset.stab;
+      this.selectHero(id, true);
+    })));
     el.querySelectorAll('.wpn').forEach((b) => (b.onclick = () => {
       if (b.dataset.w === this.weaponOf(id)) return;
       this.weaponSel[id] = b.dataset.w;
@@ -316,18 +362,8 @@ export class UI {
       if (this.preview) this.preview.select(id, b.dataset.w, false);
     }));
     if (this.preview) {
-      if (!this.weaponThumbs) this.weaponThumbs = {};
-      if (!this.weaponThumbs[id]) {
-        this.weaponThumbs[id] = this.preview.weaponThumbs(id);
-        el.querySelectorAll('.wpn').forEach((b) => {
-          const art = b.querySelector('.wpn-art');
-          const img = document.createElement('img');
-          img.src = this.weaponThumbs[id][b.dataset.w];
-          art.prepend(img);
-        });
-      }
       $('.hd-preview', el).appendChild(this.preview.canvas);
-      this.preview.select(id, wid);
+      if (!silent || this.preview.currentId !== id) this.preview.select(id, wid);
     }
   }
 
@@ -1055,38 +1091,59 @@ export class UI {
     const heat = ascent.unlocked('heat')
       ? `<div class="asc-heat"><span>${icon('flame', 16)} Жар</span><button data-heat="-1" ${S.heat <= 0 ? 'disabled' : ''}>−</button><b>${S.heat}</b><button data-heat="1" ${S.heat >= 10 ? 'disabled' : ''}>+</button><em>${S.heat ? `враги +${S.heat * 12}% HP · пепел +${S.heat * 20}%` : 'без надбавки'}</em></div>`
       : '';
-    const tabs = [['tree', 'tower', 'Древо'], ['unlock', 'star', 'Открытия'], ['vault', 'skull', 'Склеп'], ['trials', 'crown', 'Испытания'], ['ember', 'sun', 'Искры'], ['ach', 'clover', 'Награды']];
+    const tabs = [['home', 'sword', 'Поход'], ['tree', 'tower', 'Древо'], ['unlock', 'star', 'Открытия'], ['vault', 'skull', 'Склеп'], ['trials', 'crown', 'Испытания'], ['ember', 'sun', 'Искры'], ['ach', 'clover', 'Награды']];
     const badge = (k) => {
+      if (k === 'home') return harvest.ash > 0;
       if (k === 'unlock') return UNLOCKS.some((u) => !ascent.unlocked(u.id) && ascent.unlockReqs(u).every((r) => r.ok));
       if (k === 'tree') return ASH_UPGRADES.some((u) => ascent.nodeOpen(u) && ascent.lvl(u.id) < u.max && S.ash >= ascent.cost(u, ascent.lvl(u.id)));
       if (k === 'vault') return ascent.unlocked('vault') && S.souls >= ascent.vaultCost();
       if (k === 'ember') return ascent.rebirthGain() > 0 || EMBER_UPGRADES.some((u) => ascent.elvl(u.id) < u.max && S.embers >= ascent.cost(u, ascent.elvl(u.id)));
       return false;
     };
+    const home = `
+      <div class="cit-home">
+        <div class="cit-stage">
+          <div class="stage-floor"></div>
+          <div class="hd-preview"></div>
+          <div class="stage-name"><div class="hd-title">${hero.title}</div><h3>${hero.name}</h3><div class="sel-role">Рекорд: ${S.bestWave} волн · вылазок: ${S.runs}</div></div>
+        </div>
+        <div class="cit-side">
+          ${harvest.ash > 0 ? `<div class="asc-harvest">${icon('clock', 22)}<div><b>Костёр тлел без тебя ${harvest.hours >= 1 ? Math.floor(harvest.hours) + ' ч.' : Math.max(1, Math.round(harvest.hours * 60)) + ' мин.'}</b><span>Собрано <b class="n">${formatNum(harvest.ash)}</b> пепла · ${formatNum(ascent.harvestRate())} в час</span></div><button class="btn btn-sm btn-primary" data-act="harvest">Забрать</button></div>` : ''}
+          <div class="cit-block"><div class="omens-head">${icon('ghost', 16)} Герой</div><div class="asc-heroes">${heroes}</div><div class="asc-wpns">${wpns}</div></div>
+          <div class="cit-block">${this.omenHtml()}</div>
+          ${heat ? `<div class="cit-block">${heat}</div>` : ''}
+          ${this.questsHtml()}
+        </div>
+        <div class="cit-go">
+          <div class="asc-rec">${ascent.startWave() > 1 ? `Старт с ${ascent.startWave()}-й волны · ` : ''}${S.omen ? `знамение: ${OMENS.find((o) => o.id === S.omen).name}` : 'без знамения'}</div>
+          <button class="btn btn-primary" data-act="go">${icon('sword', 22)} В вылазку</button>
+        </div>
+      </div>`;
     el.innerHTML = `
-      <div class="asc-wrap">
-        <div class="asc-top">
+      <div class="cit" style="--c:${hero.color}">
+        <div class="cit-top">
           <button class="btn btn-ghost btn-sm" data-act="back">← Меню</button>
-          <div class="asc-title"><div class="lu-kicker">Вечная прогрессия</div><h2>Цитадель</h2></div>
+          <div class="asc-title"><div class="lu-kicker">Восхождение</div><h2>Цитадель</h2></div>
           <div class="asc-curs">${cur('flame', 'пепел', S.ash, 'ash')}${cur('ghost', 'души', S.souls, 'soul')}${cur('sun', 'искры', S.embers, 'ember')}</div>
         </div>
-        ${harvest.ash > 0 ? `<div class="asc-harvest">${icon('clock', 22)}<div><b>Костёр тлел без тебя ${harvest.hours >= 1 ? Math.floor(harvest.hours) + ' ч.' : Math.max(1, Math.round(harvest.hours * 60)) + ' мин.'}</b><span>Собрано <b class="n">${formatNum(harvest.ash)}</b> пепла · ${formatNum(ascent.harvestRate())} в час, копится до 8 ч.</span></div><button class="btn btn-sm btn-primary" data-act="harvest">Забрать</button></div>` : ''}
-        <div class="panel asc-hero-card" style="--c:${hero.color}">
-          <div class="asc-heroes">${heroes}</div>
-          <div class="asc-pick">
-            <div class="asc-wpns">${wpns}</div>
-            <div class="asc-go">
-              <div class="asc-rec">Рекорд: <b>${S.bestWave}</b> волн · вылазок: ${S.runs}${ascent.startWave() > 1 ? ` · старт с ${ascent.startWave()}-й волны` : ''}</div>
-              <button class="btn btn-primary" data-act="go">${icon('sword', 20)} В вылазку</button>
-            </div>
-          </div>
-          ${this.omenHtml()}
-          ${heat}
+        <div class="cit-main">
+          <nav class="cit-nav">${tabs.map(([k, ic, n]) => `<button class="cit-tab ${this.ascTab === k ? 'on' : ''}" data-tab="${k}">${icon(ic, 22)}<span>${n}</span>${badge(k) ? '<i class="dot"></i>' : ''}</button>`).join('')}</nav>
+          <div class="cit-view panel">${this.ascTab === 'home' ? home : `<div class="cit-scroll">${this.ascBody()}</div>`}</div>
         </div>
-        ${this.questsHtml()}
-        <div class="tabs asc-tabs">${tabs.map(([k, ic, n]) => `<button class="tab ${this.ascTab === k ? 'on' : ''}" data-tab="${k}">${icon(ic, 16)}<span>${n}</span>${badge(k) ? '<i class="dot"></i>' : ''}</button>`).join('')}</div>
-        <div class="asc-body">${this.ascBody()}</div>
       </div>`;
+    // валюты «набегают», когда меняются
+    const prev = this.curPrev || {};
+    for (const [k, v] of [['ash', S.ash], ['soul', S.souls], ['ember', S.embers]]) {
+      if (prev[k] != null && prev[k] !== v) el.querySelector('.asc-cur.' + k).classList.add('bump');
+      prev[k] = v;
+    }
+    this.curPrev = prev;
+    if (this.ascTab === 'home' && this.preview) {
+      el.querySelector('.cit-stage .hd-preview').appendChild(this.preview.canvas);
+      const key = hero.id + ':' + wid;
+      if (this.citKey !== key || this.preview.currentId !== hero.id) this.preview.select(hero.id, wid, this.citKey && this.citKey.split(':')[0] === hero.id ? false : true);
+      this.citKey = key;
+    }
     this.bindAscent(el, hero);
   }
 

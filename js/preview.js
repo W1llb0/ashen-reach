@@ -9,7 +9,7 @@ export class HeroPreview {
     this.canvas.className = 'hd-canvas';
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, alpha: true, antialias: true, preserveDrawingBuffer: true }));
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    r.setSize(300, 300, false);
+    r.setSize(560, 560, false);
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.3;
@@ -89,7 +89,7 @@ export class HeroPreview {
     }
     this.cam.position.set(0, 1.35, 3.9);
     this.cam.lookAt(0, 0.82, 0);
-    this.renderer.setSize(300, 300, false);
+    this.renderer.setSize(560, 560, false);
     return out;
   }
 
@@ -119,7 +119,7 @@ export class HeroPreview {
     }
     this.cam.position.set(0, 1.35, 3.9);
     this.cam.lookAt(0, 0.82, 0);
-    this.renderer.setSize(300, 300, false);
+    this.renderer.setSize(560, 560, false);
     this.cam.aspect = 1;
     this.cam.updateProjectionMatrix();
     if (this.current) this.current.root.visible = true;
