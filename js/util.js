@@ -79,11 +79,18 @@ export function formatTime(sec) {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+// Большие числа коротко: 12.4K, 3.1M, 7.8B — как в idle-играх
+const SUFFIX = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx'];
 export function formatNum(n) {
   n = Math.round(n);
-  if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
-  if (n >= 1e4) return (n / 1e3).toFixed(1) + 'K';
-  return String(n);
+  if (n < 1e4) return String(n);
+  let i = 0;
+  let v = n;
+  while (v >= 1000 && i < SUFFIX.length - 1) {
+    v /= 1000;
+    i++;
+  }
+  return (v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)) + SUFFIX[i];
 }
 
 // Безопасная работа с localStorage (может быть недоступен в приватном режиме)

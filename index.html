@@ -5,7 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>Пепельный Предел — 3D roguelike bullet hell</title>
   <meta name="description" content="Фэнтези 3D roguelike bullet hell: 5 героев, 20 волн нежити, лавка артефактов, мини-боссы и три Владыки Предела." />
-  <meta name="theme-color" content="#070508" />
+  <meta name="theme-color" content="#08060a" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Предел" />
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0805'/%3E%3Cpath d='M32 8 52 32 32 56 12 32z' fill='none' stroke='%23e8c060' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23ff8a3d'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -75,6 +81,8 @@
   <div id="screen-shop" class="screen screen-lobby"></div>
   <div id="screen-pause" class="screen dim"></div>
   <div id="screen-over" class="screen dim"></div>
+  <div id="screen-ascent" class="screen screen-select"></div>
+  <div id="screen-fsios" class="screen dim"></div>
 
   <noscript><div class="noscript">Для игры нужен JavaScript.</div></noscript>
   <script type="module" src="js/main.js"></script>

@@ -11,6 +11,7 @@ import { rollChoices, applyChoice } from './upgrades.js';
 import { KITS, kitOf, castLightning } from './heroes.js';
 import { rollEvent, updateEvent, endEvent } from './events.js';
 import { BIOMES, BIOME_IDS, actOf } from './biomes.js';
+import { ascent } from './ascension.js';
 
 export const ARENA = 3200;
 const CELL = 64;
@@ -95,8 +96,11 @@ export class Game {
   }
 
   // ---------- Запуск забега ----------
-  start(charId, weaponId) {
+  start(charId, weaponId, mode = 'classic') {
     const ch = charById(charId);
+    // режим: классический поход или «Восхождение» с вечной прогрессией
+    this.mode = mode;
+    this.run = { ash: 0, souls: 0, bosses: 0 };
     this.weaponId = weaponId;
     // порядок земель на забег: первая — случайная, дальше меняются по актам
     const first = pick(BIOME_IDS);
@@ -126,6 +130,12 @@ export class Game {
     this.dying = 0;
     this.stats = { kills: 0, damage: 0, taken: 0, bosses: 0, graze: 0, elites: 0, goldTotal: 0 };
     this.player = this.createPlayer(ch);
+    if (mode === 'ascent') {
+      ascent.applyToPlayer(this.player);
+      this.endless = true; // после 20-й волны вылазка продолжается
+      this.gold = ascent.startGold();
+      this.pendingLevels += ascent.elvl('e_head');
+    }
     if (this.view) {
       this.view.reset();
       this.view.setHero(ch.id, this.player.weapon.id);
@@ -135,7 +145,7 @@ export class Game {
     this.state = 'playing';
     audio.intensity = 1;
     this.ui.onRunStart(this);
-    this.startWave(1);
+    this.startWave(mode === 'ascent' ? ascent.startWave() : 1);
   }
 
   // ---------- Волны ----------
@@ -190,6 +200,12 @@ export class Game {
     const w = Math.min(this.wave, TOTAL_WAVES) - 1;
     const sc = { hp: 1 + w * 0.35 + w * w * 0.065, dmg: 1 + w * 0.13 + w * w * 0.003, spd: 1 + w * 0.017 };
     // бесконечный поход: каждая волна сверх 20-й резко сильнее
+    // «Восхождение»: враги с самого начала крепче — без вечной прокачки далеко не уйти
+    if (this.mode === 'ascent') {
+      sc.hp *= 1.5;
+      sc.dmg *= 1.45;
+      sc.spd *= 1.05;
+    }
     const ex = Math.max(0, this.wave - TOTAL_WAVES);
     if (ex) {
       sc.hp *= Math.pow(1.24, ex);
@@ -202,6 +218,12 @@ export class Game {
   endWave() {
     if (this.wavePhase !== 'fight') return;
     this.wavePhase = 'clearing';
+    if (this.mode === 'ascent') {
+      const bonus = 10 * Math.pow(this.wave, 1.6) * ascent.ashMult();
+      this.run.ash += bonus;
+      this.toast(`Волна пройдена: +${formatNum(bonus)} пепла`, '#ffb070');
+      if (ascent.elvl('e_collect')) for (const g of this.gems) g.mag = true;
+    }
     this.clearT = 1.4;
     for (const e of this.enemies) {
       if (e.dead) continue;
@@ -233,6 +255,8 @@ export class Game {
   }
 
   openShop() {
+    // в «Восхождении» лавку сначала надо открыть
+    if (this.mode === 'ascent' && !ascent.unlocked('shop')) return this.startWave(this.wave + 1);
     this.state = 'shop';
     this.shopRerolls = 0;
     this.shopOffers = this.rollOffers();
@@ -245,7 +269,8 @@ export class Game {
     const p = this.player;
     const out = [];
     let relics = 2;
-    for (const slot of ['weapon', 'armor', 'ability']) {
+    const forge = this.mode !== 'ascent' || ascent.unlocked('forge');
+    for (const slot of forge ? ['weapon', 'armor', 'ability'] : []) {
       const fams = rollForge(p, slot, 2);
       relics += 2 - fams.length;
       for (const fam of fams) out.push({ kind: 'forge', slot, fam, sold: false });
@@ -1093,6 +1118,7 @@ export class Game {
     audio.play('kill');
     if (noDrop) return;
     this.dropXp(e.x, e.y, e.xp);
+    this.ascentReward(e);
     const kit = kitOf(p);
     if (kit.onKill) kit.onKill(this, p, e);
     if (p.flags.pyre && e.burnT > 0) this.explode(e.x, e.y, 80, this.playerDamage() * 0.8, '#ff6a20');
@@ -1133,6 +1159,12 @@ export class Game {
   bossDefeated(b) {
     this.boss = null;
     this.stats.bosses++;
+    if (this.mode === 'ascent') {
+      this.run.bosses++;
+      const sv = (this.wave === 20 ? 12 : this.wave > 20 ? 8 : 4) * ascent.soulMult();
+      this.run.souls += sv;
+      this.toast(`+${Math.round(sv)} душ`, '#b8a0ff');
+    }
     this.addGold(15 + this.wave);
     this.addGold(40 + this.wave * 4);
     this.endWaveT = 1.8;
@@ -1856,7 +1888,22 @@ export class Game {
     this.timeScale = 1;
     audio.intensity = 0;
     audio.play('gameover');
+    if (this.mode === 'ascent') {
+      // волна засчитывается, только если её прошли до конца
+      const reached = Math.max(0, this.wavePhase === 'fight' ? this.wave - 1 : this.wave);
+      const res = ascent.commitRun(this.run, reached, this.stats.kills, this.run.bosses);
+      this.ui.showAscentResult(this, { ...res, wave: reached });
+      return;
+    }
     this.ui.showGameOver(this, this.saveRecord(false), false);
+  }
+
+  // награды «Восхождения» за врагов
+  ascentReward(e) {
+    if (this.mode !== 'ascent') return;
+    // чем глубже волна, тем щедрее пепел — есть смысл пробиваться дальше
+    this.run.ash += e.xp * 1.6 * (1 + 0.2 * (this.wave - 1)) * ascent.ashMult();
+    if (e.elite) this.run.souls += ascent.soulMult();
   }
 
   // ---------- Опыт и подбираемое ----------
@@ -1956,7 +2003,7 @@ export class Game {
     const p = this.player;
     this.state = 'levelup';
     this.choiceRerolls = 0;
-    const choices = rollChoices(p, 3, isChest ? 1 : 0);
+    const choices = rollChoices(p, p.cards || 3, isChest ? 1 : 0);
     if (!isChest) audio.play('levelup');
     this.flash(isChest ? '#ffd23d' : '#8cf0ff', 0.25);
     this.particles.ring(p.x, p.y, isChest ? '#ffd23d' : '#8cf0ff', 160, 0.6, 6);
@@ -1988,7 +2035,7 @@ export class Game {
     this.gold -= price;
     this.choiceRerolls++;
     audio.play('ui');
-    return rollChoices(this.player, 3, isChest ? 1 : 0);
+    return rollChoices(this.player, this.player.cards || 3, isChest ? 1 : 0);
   }
 
   // ---------- Рендер ----------

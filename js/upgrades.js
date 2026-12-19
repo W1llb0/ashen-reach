@@ -272,7 +272,7 @@ export function rollChoices(p, count = 3, bonusLuck = 0) {
     (!u.needs || tags.includes(u.needs)) &&
     (!u.cap || ((p.branch && p.branch[u.branch]) || 0) >= 2) &&
     (!u.req || u.req(p)) &&
-    (!u.mythic || (p.level >= 3 && mythCount(p) < MAX_MYTHIC)));
+    (!u.mythic || (!p.noMythic && p.level >= 3 && mythCount(p) < MAX_MYTHIC)));
   const out = [];
   const used = new Set();
   for (let i = 0; i < count; i++) {

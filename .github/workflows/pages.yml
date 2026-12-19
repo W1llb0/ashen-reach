@@ -25,7 +25,7 @@ jobs:
       - name: Собрать статический сайт
         run: |
           mkdir _site
-          cp -r index.html css js assets .nojekyll _site/
+          cp -r index.html manifest.webmanifest css js assets .nojekyll _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
