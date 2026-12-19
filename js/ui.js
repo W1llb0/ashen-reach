@@ -21,7 +21,7 @@ import { icon } from './icons.js';
 import { audio } from './audio.js';
 import { input } from './input.js';
 import { formatTime, formatNum, store } from './util.js';
-import { ascent, ASH_UPGRADES, EMBER_UPGRADES, UNLOCKS, ACHIEVEMENTS, HERO_COST, effectText } from './ascension.js';
+import { ascent, ASH_UPGRADES, EMBER_UPGRADES, UNLOCKS, ACHIEVEMENTS, HERO_COST, BRANCHES, RELICS, TRIALS, NODE_REQ, effectText } from './ascension.js';
 import { fullscreen } from './fullscreen.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -53,7 +53,7 @@ export class UI {
     this.screens.fsios = $('#screen-fsios');
     this.buildHelp();
     ascent.load();
-    this.ascTab = 'ash';
+    this.ascTab = 'tree';
     this.buyMode = 1;
 
     $('#abilityBtn').addEventListener('click', () => {
@@ -1036,16 +1036,26 @@ export class UI {
       const cost = HERO_COST[c.id];
       const thumb = this.heroThumbs ? `<img src="${this.heroThumbs[c.id]}" alt="" />` : '';
       return `<button class="asc-hero ${own ? '' : 'locked'} ${c.id === this.ascHero ? 'on' : ''} ${!own && S.souls >= cost ? 'can' : ''}" data-h="${c.id}" style="--c:${c.color}">
-        ${thumb}<b>${c.name}</b>${own ? `<span>${c.title}</span>` : `<span class="cost">${icon('ghost', 13)} ${cost}</span>`}
+        ${thumb}<b>${c.name}</b>${own ? `<span>${c.title}</span>` : `<span class="cost">${icon('ghost', 13)} ${cost} душ</span>`}
       </button>`;
     }).join('');
     const wpns = hero.weapons.map((w) => `<button class="asc-wpn ${w.id === wid ? 'on' : ''}" data-w="${w.id}">${icon(w.icon, 16)}${w.name}</button>`).join('');
-    const tabs = [['ash', 'flame', 'Улучшения'], ['unlock', 'star', 'Открытия'], ['ember', 'sun', 'Искры'], ['ach', 'crown', 'Награды']];
+    const heat = ascent.unlocked('heat')
+      ? `<div class="asc-heat"><span>${icon('flame', 16)} Жар</span><button data-heat="-1" ${S.heat <= 0 ? 'disabled' : ''}>−</button><b>${S.heat}</b><button data-heat="1" ${S.heat >= 10 ? 'disabled' : ''}>+</button><em>${S.heat ? `враги +${S.heat * 12}% HP · пепел +${S.heat * 20}%` : 'без надбавки'}</em></div>`
+      : '';
+    const tabs = [['tree', 'tower', 'Древо'], ['unlock', 'star', 'Открытия'], ['vault', 'skull', 'Склеп'], ['trials', 'crown', 'Испытания'], ['ember', 'sun', 'Искры'], ['ach', 'clover', 'Награды']];
+    const badge = (k) => {
+      if (k === 'unlock') return UNLOCKS.some((u) => !ascent.unlocked(u.id) && ascent.unlockReqs(u).every((r) => r.ok));
+      if (k === 'tree') return ASH_UPGRADES.some((u) => ascent.nodeOpen(u) && ascent.lvl(u.id) < u.max && S.ash >= ascent.cost(u, ascent.lvl(u.id)));
+      if (k === 'vault') return ascent.unlocked('vault') && S.souls >= ascent.vaultCost();
+      if (k === 'ember') return ascent.rebirthGain() > 0 || EMBER_UPGRADES.some((u) => ascent.elvl(u.id) < u.max && S.embers >= ascent.cost(u, ascent.elvl(u.id)));
+      return false;
+    };
     el.innerHTML = `
       <div class="asc-wrap">
         <div class="asc-top">
           <button class="btn btn-ghost btn-sm" data-act="back">← Меню</button>
-          <div class="asc-title"><div class="lu-kicker">Вечная прогрессия</div><h2>Восхождение</h2></div>
+          <div class="asc-title"><div class="lu-kicker">Вечная прогрессия</div><h2>Цитадель</h2></div>
           <div class="asc-curs">${cur('flame', 'пепел', S.ash, 'ash')}${cur('ghost', 'души', S.souls, 'soul')}${cur('sun', 'искры', S.embers, 'ember')}</div>
         </div>
         ${harvest.ash > 0 ? `<div class="asc-harvest">${icon('clock', 22)}<div><b>Костёр тлел без тебя ${harvest.hours >= 1 ? Math.floor(harvest.hours) + ' ч.' : Math.max(1, Math.round(harvest.hours * 60)) + ' мин.'}</b><span>Собрано <b class="n">${formatNum(harvest.ash)}</b> пепла · ${formatNum(ascent.harvestRate())} в час, копится до 8 ч.</span></div><button class="btn btn-sm btn-primary" data-act="harvest">Забрать</button></div>` : ''}
@@ -1058,67 +1068,95 @@ export class UI {
               <button class="btn btn-primary" data-act="go">${icon('sword', 20)} В вылазку</button>
             </div>
           </div>
+          ${heat}
         </div>
-        <div class="tabs">${tabs.map(([k, ic, n]) => `<button class="tab ${this.ascTab === k ? 'on' : ''}" data-tab="${k}">${n}</button>`).join('')}</div>
+        <div class="tabs asc-tabs">${tabs.map(([k, ic, n]) => `<button class="tab ${this.ascTab === k ? 'on' : ''}" data-tab="${k}">${icon(ic, 16)}<span>${n}</span>${badge(k) ? '<i class="dot"></i>' : ''}</button>`).join('')}</div>
         <div class="asc-body">${this.ascBody()}</div>
       </div>`;
-    el.querySelector('[data-act=back]').onclick = () => this.click(() => this.toMenu('menu'));
-    el.querySelector('[data-act=go]').onclick = () => this.click(() => this.startAscentRun());
-    const hv = el.querySelector('[data-act=harvest]');
-    if (hv) hv.onclick = () => this.click(() => {
+    this.bindAscent(el, hero);
+  }
+
+  bindAscent(el, hero) {
+    const S = ascent.s;
+    const on = (sel, fn) => el.querySelectorAll(sel).forEach((b) => (b.onclick = () => fn(b)));
+    on('[data-act=back]', () => this.click(() => this.toMenu('menu')));
+    on('[data-act=go]', () => this.click(() => this.startAscentRun(null)));
+    on('[data-act=harvest]', () => this.click(() => {
       const got = ascent.collectHarvest();
       audio.play('chest');
       this.renderAscent();
       this.toast(`+${formatNum(got)} пепла`, '#ffb070');
-    });
-    el.querySelectorAll('.asc-hero').forEach((b) => (b.onclick = () => this.click(() => {
+    }));
+    on('.asc-hero', (b) => this.click(() => {
       const id = b.dataset.h;
       if (!S.heroes.includes(id)) {
-        if (!ascent.buyHero(id)) return;
+        if (!ascent.buyHero(id)) return this.toast(`Нужно ${HERO_COST[id]} душ — их дают элита и боссы`, '#c8a8ff');
         audio.play('levelup');
       }
       this.ascHero = id;
       this.renderAscent();
-    })));
-    el.querySelectorAll('.asc-wpn').forEach((b) => (b.onclick = () => this.click(() => {
+    }));
+    on('.asc-wpn', (b) => this.click(() => {
       this.weaponSel[hero.id] = b.dataset.w;
       store.set('kurgan_weapons', this.weaponSel);
       this.renderAscent();
-    })));
-    el.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => this.click(() => {
+    }));
+    on('[data-heat]', (b) => this.click(() => {
+      S.heat = Math.max(0, Math.min(10, S.heat + +b.dataset.heat));
+      ascent.save();
+      this.renderAscent();
+    }));
+    on('[data-tab]', (b) => this.click(() => {
       this.ascTab = b.dataset.tab;
       this.renderAscent();
-    })));
-    el.querySelectorAll('[data-mode]').forEach((b) => (b.onclick = () => this.click(() => {
+    }));
+    on('[data-br]', (b) => this.click(() => {
+      this.ascBranch = b.dataset.br;
+      this.renderAscent();
+    }));
+    on('[data-mode]', (b) => this.click(() => {
       this.buyMode = b.dataset.mode === 'max' ? 'max' : +b.dataset.mode;
       this.renderAscent();
-    })));
-    el.querySelectorAll('[data-u]').forEach((b) => (b.onclick = () => {
+    }));
+    on('[data-u]', (b) => {
       const u = ASH_UPGRADES.find((x) => x.id === b.dataset.u);
       if (ascent.buy(u, this.buyMode)) {
         audio.play('select');
         this.renderAscent();
       }
-    }));
-    el.querySelectorAll('[data-e]').forEach((b) => (b.onclick = () => {
+    });
+    on('[data-e]', (b) => {
       const u = EMBER_UPGRADES.find((x) => x.id === b.dataset.e);
       if (ascent.buyEmber(u)) {
         audio.play('select');
         this.renderAscent();
       }
-    }));
-    el.querySelectorAll('[data-unlock]').forEach((b) => (b.onclick = () => {
+    });
+    on('[data-unlock]', (b) => {
       const u = UNLOCKS.find((x) => x.id === b.dataset.unlock);
       if (ascent.buyUnlock(u)) {
         audio.play('levelup');
+        this.toast(`Открыто: ${u.name}`, '#ffd070');
         this.renderAscent();
       }
+    });
+    on('[data-act=vault]', () => {
+      const r = ascent.openVault();
+      if (!r) return;
+      this.lastRelic = r.id;
+      audio.play('chest');
+      this.renderAscent();
+    });
+    on('[data-trial]', (b) => this.click(() => this.startAscentRun(b.dataset.trial)));
+    on('[data-act=auto]', () => this.click(() => {
+      S.auto = !S.auto;
+      ascent.save();
+      this.renderAscent();
     }));
-    const rb = el.querySelector('[data-act=rebirth]');
-    if (rb) rb.onclick = () => this.click(() => {
-      if (!rb.classList.contains('armed')) {
-        rb.classList.add('armed');
-        rb.innerHTML = `${icon('flame', 18)} Точно? Пепел и улучшения сгорят`;
+    on('[data-act=rebirth]', (b) => this.click(() => {
+      if (!b.classList.contains('armed')) {
+        b.classList.add('armed');
+        b.innerHTML = `${icon('flame', 18)} Точно? Пепел и древо сгорят`;
         return;
       }
       const e = ascent.rebirth();
@@ -1127,53 +1165,106 @@ export class UI {
         this.toast(`Перерождение: +${e} искр`, '#ffd070');
       }
       this.renderAscent();
-    });
+    }));
+  }
+
+  // кольцо прогресса до следующей вехи вокруг иконки узла
+  ring(frac, color) {
+    const r = 26, c = 2 * Math.PI * r;
+    return `<svg class="ring" viewBox="0 0 60 60"><circle cx="30" cy="30" r="${r}" class="ring-bg"/><circle cx="30" cy="30" r="${r}" class="ring-fg" style="stroke:${color}" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - frac)}"/></svg>`;
+  }
+
+  lockBox(uid) {
+    const u = UNLOCKS.find((x) => x.id === uid);
+    return `<div class="asc-lock">${icon('skull', 30)}<b>${u.name} ещё закрыт</b><span>${u.desc}</span><span>Открывается во вкладке «Открытия»: пройти ${u.wave} волн за одну вылазку и заплатить ${formatNum(u.cost)} пепла.</span></div>`;
   }
 
   ascBody() {
     const S = ascent.s;
-    if (this.ascTab === 'ash') {
+    if (this.ascTab === 'tree') {
       const modes = [[1, '×1'], [10, '×10'], ['max', 'Макс']];
-      const rows = ASH_UPGRADES.map((u) => {
-        const lvl = ascent.lvl(u.id);
-        const max = lvl >= u.max;
-        const locked = u.needs && !ascent.unlocked(u.needs);
-        const b = ascent.bulk(u, lvl, S.ash, this.buyMode);
-        const now = ascent.effect(u, lvl), next = ascent.effect(u, Math.min(u.max, lvl + Math.max(1, b.n)));
-        const can = !max && !locked && b.n > 0;
-        const toMs = 10 - (lvl % 10);
-        return `<div class="asc-row ${can ? 'can' : ''} ${max ? 'max' : ''} ${locked ? 'locked' : ''}">
-          <span class="asc-ico">${icon(u.icon, 22)}</span>
-          <div class="asc-info">
-            <b>${u.name} <em>${lvl} / ${u.max}</em></b>
-            <span>${locked ? 'Нужно открыть: Привал у костра' : `${effectText(u, now)}${max ? '' : ` → <i>${effectText(u, next).replace(' ' + u.desc, '')}</i>`}`}</span>
-            <div class="asc-prog"><i style="width:${max ? 100 : (lvl % 10) * 10}%"></i></div>
-            ${max || locked ? '' : `<small>до вехи (+25% к эффекту): ${toMs} ур.</small>`}
-          </div>
-          <button class="asc-buy" data-u="${u.id}" ${can ? '' : 'disabled'}>${max ? 'Предел' : `${icon('flame', 14)} ${formatNum(b.total)}${b.n > 1 ? ` <em>×${b.n}</em>` : ''}`}</button>
-        </div>`;
+      if (!this.ascBranch) this.ascBranch = 'fury';
+      const branchSel = `<div class="asc-brsel">${BRANCHES.map((b) => `<button class="${this.ascBranch === b.id ? 'on' : ''}" data-br="${b.id}" style="--b:${b.color}">${icon(b.icon, 16)}${b.name}</button>`).join('')}</div>`;
+      const cols = BRANCHES.map((br) => {
+        const nodes = ASH_UPGRADES.filter((u) => u.br === br.id).map((u, i) => {
+          const lvl = ascent.lvl(u.id);
+          const max = lvl >= u.max;
+          const open = ascent.nodeOpen(u);
+          const prev = ascent.prevNode(u);
+          const b = ascent.bulk(u, lvl, S.ash, this.buyMode);
+          const now = ascent.effect(u, lvl), next = ascent.effect(u, Math.min(u.max, lvl + Math.max(1, b.n)));
+          const can = open && !max && b.n > 0;
+          const why = !open ? (prev && ascent.lvl(prev.id) < NODE_REQ ? `Откроется, когда «${prev.name}» дойдёт до ${NODE_REQ} ур. (сейчас ${ascent.lvl(prev.id)})` : 'Нужно открыть «Привал у костра»') : '';
+          return `${i ? `<div class="tn-link ${open ? 'on' : ''}"></div>` : ''}
+          <div class="tnode ${can ? 'can' : ''} ${max ? 'max' : ''} ${open ? '' : 'locked'}">
+            <div class="tn-medal">${this.ring(max ? 1 : (lvl % 10) / 10, br.color)}<span>${icon(open ? u.icon : 'skull', 22)}</span><em>${lvl}</em></div>
+            <div class="tn-info">
+              <b>${u.name}</b>
+              <span>${open ? effectText(u, now) : why}</span>
+              ${open && !max ? `<i>${lvl ? 'дальше' : 'первый уровень'}: <b>${effectText(u, next).split(' ')[0]}</b> · до вехи ${10 - (lvl % 10)} ур.</i>` : max ? '<i>предел прокачки</i>' : ''}
+            </div>
+            ${open ? `<button class="asc-buy" data-u="${u.id}" ${can ? '' : 'disabled'}>${max ? 'Предел' : `${icon('flame', 14)} ${formatNum(b.total)}${b.n > 1 ? `<em>×${b.n}</em>` : ''}`}</button>` : ''}
+          </div>`;
+        }).join('');
+        return `<div class="tcol ${this.ascBranch === br.id ? 'on' : ''}" style="--b:${br.color}"><div class="tcol-head">${icon(br.icon, 20)}<div><b>${br.name}</b><span>${br.desc}</span></div></div>${nodes}</div>`;
       }).join('');
-      return `<div class="asc-modes">${modes.map(([m, n]) => `<button class="${this.buyMode === m ? 'on' : ''}" data-mode="${m}">${n}</button>`).join('')}</div><div class="asc-list">${rows}</div>`;
+      return `<div class="asc-treebar">${branchSel}<div class="asc-modes">${modes.map(([m, n]) => `<button class="${this.buyMode === m ? 'on' : ''}" data-mode="${m}">${n}</button>`).join('')}</div></div>
+        <p class="asc-note">Каждые 10 уровней узла — веха: его эффект растёт на 25%. Следующий узел ветви открывается, когда предыдущий дойдёт до ${NODE_REQ} уровня.</p>
+        <div class="asc-tree">${cols}</div>`;
     }
     if (this.ascTab === 'unlock') {
-      return `<div class="asc-list">${UNLOCKS.map((u) => {
+      return `<div class="asc-unlocks">${UNLOCKS.map((u) => {
         const own = ascent.unlocked(u.id);
-        const waveOk = S.bestWave >= u.wave;
-        const needOk = !u.needs || ascent.unlocked(u.needs);
-        const can = !own && waveOk && needOk && S.ash >= u.cost;
-        return `<div class="asc-row ${own ? 'owned' : ''} ${can ? 'can' : ''}">
-          <span class="asc-ico">${icon(u.icon, 22)}</span>
-          <div class="asc-info"><b>${u.name}</b><span>${u.desc}</span>${own ? '' : `<small class="${waveOk ? 'ok' : ''}">${waveOk ? '✓' : '✗'} рекорд ${u.wave} волн${needOk ? '' : ' · сначала предыдущее открытие'}</small>`}</div>
-          <button class="asc-buy" data-unlock="${u.id}" ${can ? '' : 'disabled'}>${own ? 'Открыто' : `${icon('flame', 14)} ${formatNum(u.cost)}`}</button>
+        const reqs = ascent.unlockReqs(u);
+        const ready = !own && reqs.every((r) => r.ok);
+        return `<div class="unl ${own ? 'owned' : ''} ${ready ? 'ready' : ''}">
+          <div class="unl-head"><span class="asc-ico">${icon(u.icon, 22)}</span><div><b>${u.name}</b><span>${u.desc}</span></div></div>
+          ${own ? `<div class="unl-done">${icon('star', 16)} Открыто</div>` : `<ul class="unl-reqs">${reqs.map((r) => `<li class="${r.ok ? 'ok' : ''}"><i>${r.ok ? '✓' : '○'}</i><div><span>${r.text}</span>${r.now ? `<small>${r.now}</small>` : ''}${r.prog != null && !r.ok ? `<div class="unl-bar"><s style="width:${Math.round(r.prog * 100)}%"></s></div>` : ''}</div></li>`).join('')}</ul>
+          <button class="btn btn-sm ${ready ? 'btn-primary' : ''}" data-unlock="${u.id}" ${ready ? '' : 'disabled'}>${ready ? 'Открыть' : 'Условия не выполнены'}</button>`}
         </div>`;
       }).join('')}</div>`;
+    }
+    if (this.ascTab === 'vault') {
+      if (!ascent.unlocked('vault')) return this.lockBox('vault');
+      const c = ascent.vaultCost();
+      const owned = RELICS.filter((r) => ascent.rlvl(r.id)).length;
+      const full = RELICS.every((r) => ascent.rlvl(r.id) >= r.max);
+      const last = this.lastRelic && RELICS.find((r) => r.id === this.lastRelic);
+      const cards = RELICS.map((r) => {
+        const l = ascent.rlvl(r.id);
+        const val = r.fmt === 'flag' ? r.desc : `${r.neg ? '−' : '+'}${Math.round(r.per * l * 100)}% ${r.desc}`;
+        return `<div class="relic ${l ? 'own' : ''} ${last && last.id === r.id ? 'new' : ''}">
+          <span class="relic-ico">${l ? icon(r.icon, 26) : '?'}</span>
+          <b>${l ? r.name : 'Неизвестная реликвия'}</b>
+          <span>${l ? val : r.fmt === 'flag' ? 'тайна склепа' : `до +${Math.round(r.per * r.max * 100)}% ${r.desc}`}</span>
+          <div class="relic-pips">${Array.from({ length: r.max }, (_, i) => `<i class="${i < l ? 'on' : ''}"></i>`).join('')}</div>
+        </div>`;
+      }).join('');
+      return `<div class="vault-top">
+          <div class="vault-door">${icon('skull', 40)}</div>
+          <div class="asc-info"><b>Склеп реликвий · ${owned} / ${RELICS.length}</b><span>Каждое вскрытие даёт случайную вечную реликвию или поднимает уровень уже найденной. Новые выпадают вдвое чаще повторов.</span>${last ? `<small class="vault-last">Найдено: <b>${last.name}</b> — теперь ${ascent.rlvl(last.id)} ур.</small>` : ''}</div>
+          <button class="btn btn-primary" data-act="vault" ${!full && S.souls >= c ? '' : 'disabled'}>${full ? 'Склеп пуст' : `${icon('ghost', 18)} Вскрыть · ${c}`}</button>
+        </div>
+        <div class="relics">${cards}</div>`;
+    }
+    if (this.ascTab === 'trials') {
+      if (!ascent.unlocked('trials')) return this.lockBox('trials');
+      return `<p class="asc-note">Испытание — особая вылазка с жёстким правилом. Пройди нужное число волн, и награда останется навсегда. Пепел и души за испытание тоже начисляются.</p>
+        <div class="trials">${TRIALS.map((t) => {
+          const done = S.trials[t.id];
+          return `<div class="trial ${done ? 'done' : ''}">
+            <div class="trial-head"><span class="asc-ico">${icon(t.icon, 22)}</span><div><b>${t.name}</b><span>${t.rule}</span></div></div>
+            <div class="trial-goal"><span>Цель: <b>${t.goal} волн</b></span><span>Награда: <b>${t.reward}</b></span></div>
+            ${done ? `<div class="unl-done">${icon('crown', 16)} Пройдено</div>` : `<button class="btn btn-sm btn-primary" data-trial="${t.id}">${icon('sword', 16)} Начать</button>`}
+          </div>`;
+        }).join('')}</div>`;
     }
     if (this.ascTab === 'ember') {
       const gain = ascent.rebirthGain();
       const rebirth = `<div class="asc-rebirth ${gain ? 'ready' : ''}">
-        <div>${icon('flame', 28)}</div>
-        <div class="asc-info"><b>Перерождение</b><span>Пепел и пепельные улучшения сгорают, а из пепла этого цикла рождаются искры — вечные множители. Открытия, герои, души и достижения остаются.</span>
-        <small>Рекорд цикла: ${S.cycleBest} волн · пепла за цикл: ${formatNum(S.cycleAsh)}${S.cycleBest < 8 ? ' · нужно дожить до 8-й волны' : ''}</small></div>
+        <div class="vault-door ember">${icon('sun', 36)}</div>
+        <div class="asc-info"><b>Перерождение</b><span>Пепел и древо сгорают, а из пепла этого цикла рождаются искры — вечные множители. Открытия, герои, души, реликвии и награды остаются.</span>
+        <small>Рекорд цикла: ${S.cycleBest} волн · пепла за цикл: ${formatNum(S.cycleAsh)}${S.cycleBest < 8 ? ' · нужно пройти 8 волн за вылазку' : ''}</small></div>
         <button class="btn btn-primary btn-sm" data-act="rebirth" ${gain ? '' : 'disabled'}>${icon('sun', 18)} +${gain} искр</button>
       </div>`;
       const rows = EMBER_UPGRADES.map((u) => {
@@ -1181,27 +1272,33 @@ export class UI {
         const max = lvl >= u.max;
         const c = ascent.cost(u, lvl);
         const can = !max && S.embers >= c;
-        const val = (l) => (u.fmt === 'flag' ? (l ? u.desc : 'нет') : u.fmt === 'int' ? `+${u.per * l} ${u.desc}` : `+${Math.round(u.per * l * 100)}% ${u.desc}`);
+        const val = (l) => (u.fmt === 'flag' ? (l ? 'есть' : 'нет') : u.fmt === 'int' ? `+${u.per * l} ${u.desc}` : `+${Math.round(u.per * l * 100)}% ${u.desc}`);
         return `<div class="asc-row ember ${can ? 'can' : ''} ${max ? 'max' : ''}">
           <span class="asc-ico">${icon(u.icon, 22)}</span>
-          <div class="asc-info"><b>${u.name} <em>${lvl} / ${u.max}</em></b><span>${u.fmt === 'flag' ? u.desc : `${val(lvl)}${max ? '' : ` → <i>${val(lvl + 1).split(' ')[0]}</i>`}`}</span></div>
-          <button class="asc-buy" data-e="${u.id}" ${can ? '' : 'disabled'}>${max ? 'Предел' : `${icon('sun', 14)} ${c}`}</button>
+          <div class="asc-info"><b>${u.name} <em>${lvl} / ${u.max}</em></b><span>${u.fmt === 'flag' ? u.desc : `${val(lvl)}${max ? '' : ` → <i>${val(lvl + 1).split(' ')[0]}</i>`}`}</span>${u.id === 'e_auto' && lvl ? `<button class="asc-toggle ${S.auto ? 'on' : ''}" data-act="auto">${S.auto ? 'Включён' : 'Выключен'}</button>` : ''}</div>
+          <button class="asc-buy" data-e="${u.id}" ${can ? '' : 'disabled'}>${max ? 'Есть' : `${icon('sun', 14)} ${c}`}</button>
         </div>`;
       }).join('');
       return `${rebirth}<div class="asc-list">${rows}</div>`;
     }
     const bonusText = (b) => Object.entries(b).map(([k, v]) => `+${Math.round(v * 100)}% ${{ ash: 'пепла', dmg: 'урона', hp: 'здоровья' }[k]}`).join(', ');
-    return `<div class="asc-ach">${ACHIEVEMENTS.map((a) => `<div class="ach ${S.ach[a.id] ? 'done' : ''}">${icon(a.icon, 22)}<div><b>${a.name}</b><span>${a.desc}</span><em>${bonusText(a.bonus)}</em></div></div>`).join('')}</div>
+    const done = ACHIEVEMENTS.filter((a) => S.ach[a.id]).length;
+    return `<p class="asc-note">Получено наград: <b>${done} / ${ACHIEVEMENTS.length}</b>. Каждая навсегда усиливает героя.</p><div class="asc-ach">${ACHIEVEMENTS.map((a) => `<div class="ach ${S.ach[a.id] ? 'done' : ''}">${icon(a.icon, 22)}<div><b>${a.name}</b><span>${a.desc}</span><em>${bonusText(a.bonus)}</em></div></div>`).join('')}</div>
       <div class="asc-stats">Убито врагов: <b>${formatNum(S.kills)}</b> · боссов: <b>${S.bosses}</b> · перерождений: <b>${S.rebirths}</b> · всего пепла: <b>${formatNum(S.totalAsh)}</b></div>`;
   }
 
-  startAscentRun() {
+  startAscentRun(trial = null) {
+    ascent.trial = trial;
     this.autoFullscreen();
     audio.init();
     this.applyAudio();
     audio.play('select');
     this.hideAll();
     this.game.start(this.ascHero, this.weaponOf(this.ascHero), 'ascent');
+    if (trial) {
+      const t = TRIALS.find((x) => x.id === trial);
+      this.toast(`Испытание «${t.name}»: пройди ${t.goal} волн`, '#ffd070');
+    }
   }
 
   // Итоги вылазки «Восхождения»
@@ -1222,6 +1319,8 @@ export class UI {
           ${cell('ghost', 'Душ', '+' + formatNum(r.souls))}
           ${cell('sword', 'Убийств', formatNum(g.stats.kills))}
         </div>
+        ${res.trialDone ? `<div class="asc-trialdone">${icon('crown', 18)} Испытание «${res.trialDone.name}» пройдено: ${res.trialDone.reward}</div>` : ''}
+        ${res.auto ? `<p class="asc-hint">Подмастерье вложил пепел в древо: +${res.auto} ур.</p>` : ''}
         ${res.ach.length ? `<div class="bsect asc-achnew"><em>Новые достижения</em><div class="bchips">${res.ach.map((a) => `<div class="bchip" style="--r:#ffd070">${icon(a.icon, 16)}<div><b>${a.name}</b><span>${a.desc}</span></div></div>`).join('')}</div></div>` : ''}
         <p class="asc-hint">${this.ascHint()}</p>
         ${this.buildSummary(p)}
@@ -1234,7 +1333,7 @@ export class UI {
       this.toMenu('menu');
       this.openAscent();
     });
-    el.querySelector('[data-act=again]').onclick = () => this.click(() => this.startAscentRun());
+    el.querySelector('[data-act=again]').onclick = () => this.click(() => this.startAscentRun(ascent.trial));
     this.show('over');
   }
 
@@ -1244,7 +1343,7 @@ export class UI {
     const un = UNLOCKS.find((u) => !ascent.unlocked(u.id) && S.bestWave >= u.wave && (!u.needs || ascent.unlocked(u.needs)));
     if (un) return `Доступно открытие: «${un.name}» за ${formatNum(un.cost)} пепла.`;
     if (ascent.rebirthGain() >= 3) return `Можно переродиться и получить ${ascent.rebirthGain()} искр.`;
-    const cheap = ASH_UPGRADES.filter((u) => ascent.lvl(u.id) < u.max && (!u.needs || ascent.unlocked(u.needs))).map((u) => ({ u, c: ascent.cost(u, ascent.lvl(u.id)) })).sort((a, b) => a.c - b.c)[0];
+    const cheap = ASH_UPGRADES.filter((u) => ascent.lvl(u.id) < u.max && ascent.nodeOpen(u)).map((u) => ({ u, c: ascent.cost(u, ascent.lvl(u.id)) })).sort((a, b) => a.c - b.c)[0];
     return cheap ? `Пепла: ${formatNum(S.ash)}. Дешевле всего сейчас — «${cheap.u.name}» за ${formatNum(cheap.c)}.` : '';
   }
 

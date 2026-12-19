@@ -11,7 +11,7 @@ import { rollChoices, applyChoice } from './upgrades.js';
 import { KITS, kitOf, castLightning } from './heroes.js';
 import { rollEvent, updateEvent, endEvent } from './events.js';
 import { BIOMES, BIOME_IDS, actOf } from './biomes.js';
-import { ascent } from './ascension.js';
+import { ascent, TRIALS } from './ascension.js';
 
 export const ARENA = 3200;
 const CELL = 64;
@@ -134,7 +134,7 @@ export class Game {
       ascent.applyToPlayer(this.player);
       this.endless = true; // после 20-й волны вылазка продолжается
       this.gold = ascent.startGold();
-      this.pendingLevels += ascent.elvl('e_head');
+      this.pendingLevels += ascent.headStart();
     }
     if (this.view) {
       this.view.reset();
@@ -177,7 +177,8 @@ export class Game {
     this.swarmAt = !this.isBoss(n) && !this.event && n >= 3 && n % 3 === 0 ? this.waveDur * 0.5 : -1;
     const p = this.player;
     // между волнами раны заживают лишь частично — урон копится
-    p.hp = n === 1 ? p.s.maxHp : Math.min(p.s.maxHp, p.hp + p.s.maxHp * 0.5);
+    const noHeal = this.mode === 'ascent' && ascent.trial === 'noheal';
+    if (!noHeal) p.hp = n === 1 ? p.s.maxHp : Math.min(p.s.maxHp, p.hp + p.s.maxHp * 0.5);
     p.invuln = 1.5;
     p.abilityCd = 0;
     p.undeathUsed = 0;
@@ -202,9 +203,10 @@ export class Game {
     // бесконечный поход: каждая волна сверх 20-й резко сильнее
     // «Восхождение»: враги с самого начала крепче — без вечной прокачки далеко не уйти
     if (this.mode === 'ascent') {
-      sc.hp *= 1.5;
-      sc.dmg *= 1.45;
-      sc.spd *= 1.05;
+      const heat = ascent.heatBonus();
+      sc.hp *= 1.5 * (1 + 0.12 * heat);
+      sc.dmg *= 1.45 * (1 + 0.08 * heat);
+      sc.spd *= 1.05 * (ascent.trial === 'rush' ? 1.35 : 1);
     }
     const ex = Math.max(0, this.wave - TOTAL_WAVES);
     if (ex) {
@@ -223,6 +225,8 @@ export class Game {
       this.run.ash += bonus;
       this.toast(`Волна пройдена: +${formatNum(bonus)} пепла`, '#ffb070');
       if (ascent.elvl('e_collect')) for (const g of this.gems) g.mag = true;
+      const tr = ascent.trial && TRIALS.find((t) => t.id === ascent.trial);
+      if (tr && this.wave === tr.goal) this.toast(`Испытание «${tr.name}» пройдено! Награда — после вылазки`, '#ffd070');
     }
     this.clearT = 1.4;
     for (const e of this.enemies) {
@@ -246,6 +250,8 @@ export class Game {
   }
 
   nextReward() {
+    // испытание «Голые руки»: уровни не дают даров
+    if (this.mode === 'ascent' && ascent.trial === 'bare') this.pendingLevels = 0;
     if (this.wave === TOTAL_WAVES && !this.endless) return this.victory();
     if (this.pendingChests > 0) {
       this.pendingChests--;
@@ -256,7 +262,7 @@ export class Game {
 
   openShop() {
     // в «Восхождении» лавку сначала надо открыть
-    if (this.mode === 'ascent' && !ascent.unlocked('shop')) return this.startWave(this.wave + 1);
+    if (this.mode === 'ascent' && (!ascent.unlocked('shop') || ascent.trial === 'pauper')) return this.startWave(this.wave + 1);
     this.state = 'shop';
     this.shopRerolls = 0;
     this.shopOffers = this.rollOffers();
@@ -580,6 +586,7 @@ export class Game {
 
   // золото копится с дробной частью, чтобы мелкие кристаллы не давали лишнего
   addGold(v) {
+    if (this.mode === 'ascent') v *= ascent.trial === 'pauper' ? 0 : ascent.goldMult();
     this.goldAcc = (this.goldAcc || 0) + v;
     const n = Math.floor(this.goldAcc);
     this.goldAcc -= n;
@@ -924,6 +931,7 @@ export class Game {
     }
     let rate = 1.2 + w * 0.4;
     if (this.isBoss(w)) rate *= 0.28;
+    if (this.mode === 'ascent' && ascent.trial === 'swarm') rate *= 2;
     if (this.event && this.event.def.spawnK) rate *= this.event.def.spawnK;
     const cap = Math.min(MAX_ENEMIES, 50 + w * 8);
     if (this.enemies.length >= cap) return;
@@ -1033,6 +1041,7 @@ export class Game {
     if (pl && pl.flags.loop && this.timeStopT > 0) dmg *= 1.5;
     if (pl && pl.flags.permafrost && e.slowT > 0) dmg *= 1.3;
     if (pl && pl.flags.crush && (e.elite || e.boss)) dmg *= 1.35;
+    if (pl && pl.bossDmg && (e.elite || e.boss)) dmg *= pl.bossDmg;
     if (pl && pl.flags.doom && e.curse > 0) dmg *= 1.4;
     e.hp -= dmg;
     e.flash = 0.07;
