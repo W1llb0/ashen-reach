@@ -83,6 +83,22 @@ export const TRIALS = [
   { id: 'bare', name: 'Голые руки', icon: 'sword', goal: 5, rule: 'Уровни не дают даров', reward: '+20% опыта навсегда', bonus: { xp: 0.2 } },
 ];
 
+// ---- Знамения: перед вылазкой выбираешь одно из трёх (как благословения в Hades) ----
+export const OMENS = [
+  { id: 'greed', name: 'Знамение жадности', icon: 'coin', desc: '+60% пепла, но враги крепче на 25%', ash: 0.6, ehp: 0.25 },
+  { id: 'moon', name: 'Кровавая луна', icon: 'drop', desc: '+40% урона, но −25% здоровья', dmg: 0.4, hp: -0.25 },
+  { id: 'gifts', name: 'Щедрость судьбы', icon: 'star', desc: '+2 дара сразу после 1-й волны', head: 2 },
+  { id: 'wind', name: 'Ветер в спину', icon: 'wind', desc: '+20% скорости бега и +15% скорости атаки', speed: 0.2, rate: 0.15 },
+  { id: 'souls', name: 'Ночь душ', icon: 'ghost', desc: 'Элита вдвое чаще, душ на 50% больше', elite: 2, souls: 0.5 },
+  { id: 'iron', name: 'Железная воля', icon: 'shield', desc: '+35% здоровья и +10% брони, но −15% урона', hp: 0.35, armor: 0.1, dmg: -0.15 },
+  { id: 'abyss', name: 'Зов бездны', icon: 'skull', desc: 'Враги быстрее на 15%, но пепла на 40% больше', espd: 0.15, ash: 0.4 },
+  { id: 'scholar', name: 'Мудрость предков', icon: 'book', desc: '+50% опыта — больше даров за вылазку', xp: 0.5 },
+  { id: 'gold', name: 'Золотой дождь', icon: 'coin', desc: 'Золото в вылазке ×2', gold: 1, needs: 'shop' },
+];
+
+// ---- Поручения: всегда 3 цели с наградой (ежедневные задания мобильных idle-игр) ----
+const QUEST_KINDS = ['kills', 'wave', 'ash', 'combo', 'elites', 'hero'];
+
 // ---- Искровые улучшения (вечные) ----
 export const EMBER_UPGRADES = [
   { id: 'e_power', name: 'Пламя предков', icon: 'flame', base: 1, g: 1.5, max: 50, per: 0.15, fmt: 'xpct', desc: 'к урону' },
@@ -110,7 +126,7 @@ export const ACHIEVEMENTS = [
 
 const fresh = () => ({
   ash: 0, souls: 0, embers: 0, upg: {}, ember: {}, unlocks: {}, heroes: ['spark'], ach: {}, relics: {}, trials: {},
-  vaultOpens: 0, heat: 0, heatBest: 0, auto: true,
+  vaultOpens: 0, heat: 0, heatBest: 0, auto: true, quests: [], questsDone: 0, omenChoices: [], omen: null,
   bestWave: 0, cycleBest: 0, cycleAsh: 0, totalAsh: 0, rebirths: 0, kills: 0, bosses: 0, runs: 0, lastSeen: Date.now(),
 });
 const byId = (id) => ASH_UPGRADES.find((u) => u.id === id);
@@ -120,7 +136,84 @@ export const ascent = {
   trial: null, // испытание текущей вылазки
   load() {
     this.s = Object.assign(fresh(), store.get(KEY, {}) || {});
+    this.fillQuests();
+    if (!this.s.omenChoices.length) this.rollOmens();
     return this.s;
+  },
+  // ---- Знамения ----
+  rollOmens() {
+    const pool = OMENS.filter((o) => !o.needs || this.unlocked(o.needs));
+    const out = [];
+    while (out.length < 3 && pool.length) out.push(pool.splice((Math.random() * pool.length) | 0, 1)[0].id);
+    this.s.omenChoices = out;
+    this.s.omen = null;
+  },
+  omen() {
+    return OMENS.find((o) => o.id === this.s.omen) || null;
+  },
+  om(key) {
+    const o = this.omen();
+    return (o && o[key]) || 0;
+  },
+  // ---- Поручения ----
+  makeQuest() {
+    const S = this.s, k = S.questsDone + S.quests.length;
+    const kinds = QUEST_KINDS.filter((t) => (t !== 'hero' || S.heroes.length > 1) && (t !== 'elites' || S.bestWave >= 3) && !S.quests.some((q) => q.kind === t));
+    const kind = kinds[(Math.random() * kinds.length) | 0] || 'kills';
+    let n, hero = null;
+    if (kind === 'kills') n = 80 + 40 * k;
+    if (kind === 'wave') n = Math.max(3, S.bestWave + 1);
+    if (kind === 'ash') n = Math.round(150 * Math.pow(1.45, k));
+    if (kind === 'combo') n = 20 + 8 * k;
+    if (kind === 'elites') n = 2 + Math.floor(k / 3);
+    if (kind === 'hero') {
+      const hs = S.heroes.filter((h) => h !== 'spark');
+      hero = hs[(Math.random() * hs.length) | 0] || 'spark';
+      n = 3 + Math.floor(k / 3);
+    }
+    // награда: чаще души, иногда пепел, каждое 4-е — искра (после первого перерождения)
+    const reward = k % 4 === 3 && S.rebirths > 0 ? { embers: 1 + Math.floor(k / 8) } : k % 2 ? { ash: Math.round(80 * Math.pow(Math.max(2, S.bestWave), 1.5)) } : { souls: 2 + Math.floor(k / 2) };
+    return { kind, n, hero, reward, best: 0 };
+  },
+  fillQuests() {
+    while (this.s.quests.length < 3) this.s.quests.push(this.makeQuest());
+  },
+  questText(q, heroName) {
+    return {
+      kills: `Убить ${q.n} врагов за одну вылазку`,
+      wave: `Пройти ${q.n} волн за одну вылазку`,
+      ash: `Собрать ${q.n.toLocaleString('ru')} пепла за вылазку`,
+      combo: `Серия из ${q.n} убийств подряд`,
+      elites: `Убить ${q.n} элитных врагов за вылазку`,
+      hero: `Пройти ${q.n} волны за героя ${heroName || ''}`,
+    }[q.kind];
+  },
+  questValue(q, r) {
+    if (q.kind === 'kills') return r.kills;
+    if (q.kind === 'wave') return r.wave;
+    if (q.kind === 'ash') return Math.floor(r.ash);
+    if (q.kind === 'combo') return r.maxCombo || 0;
+    if (q.kind === 'elites') return r.elites || 0;
+    if (q.kind === 'hero') return r.hero === q.hero ? r.wave : 0;
+    return 0;
+  },
+  // проверка поручений после вылазки: выполненные награждают и заменяются новыми
+  checkQuests(r) {
+    const done = [];
+    this.s.quests = this.s.quests.map((q) => {
+      const v = this.questValue(q, r);
+      q.best = Math.max(q.best || 0, v);
+      if (v < q.n) return q;
+      const rw = q.reward;
+      if (rw.souls) this.s.souls += rw.souls;
+      if (rw.ash) this.gain(rw.ash);
+      if (rw.embers) this.s.embers += rw.embers;
+      this.s.questsDone++;
+      done.push(q);
+      return null;
+    }).filter(Boolean);
+    this.fillQuests();
+    return done;
   },
   save() {
     store.set(KEY, this.s);
@@ -182,13 +275,13 @@ export const ascent = {
     return this.unlocked('heat') ? this.s.heat : 0;
   },
   ashMult() {
-    return (1 + this.E('greed') + this.perm('ash')) * (1 + 0.25 * this.elvl('e_ash')) * (1 + 0.2 * this.heatBonus());
+    return (1 + this.E('greed') + this.perm('ash')) * (1 + 0.25 * this.elvl('e_ash')) * (1 + 0.2 * this.heatBonus()) * (1 + this.om('ash'));
   },
   soulMult() {
-    return (1 + 0.25 * this.elvl('e_soul') + this.E('reap')) * (1 + 0.1 * this.heatBonus());
+    return (1 + 0.25 * this.elvl('e_soul') + this.E('reap')) * (1 + 0.1 * this.heatBonus()) * (1 + this.om('souls'));
   },
   goldMult() {
-    return 1 + this.E('mint');
+    return (1 + this.E('mint')) * (1 + this.om('gold'));
   },
   harvestRate() {
     const w = Math.max(1, this.s.bestWave);
@@ -320,8 +413,12 @@ export const ascent = {
     const s = p.s, E = (id) => this.E(id);
     const dmgK = 0.42 * (1 + E('might') + this.perm('dmg')) * (1 + 0.15 * this.elvl('e_power'));
     const hpK = 0.5 * (1 + E('vigor') + this.perm('hp')) * (1 + 0.15 * this.elvl('e_life'));
-    p.mods.dmg *= dmgK;
-    s.maxHp = Math.round(s.maxHp * hpK);
+    p.mods.dmg *= dmgK * (1 + this.om('dmg'));
+    s.maxHp = Math.round(s.maxHp * hpK * (1 + this.om('hp')));
+    s.speedMult += this.om('speed');
+    s.rateMult *= 1 + this.om('rate');
+    s.armor += this.om('armor');
+    s.xpMult *= 1 + this.om('xp');
     s.rateMult *= 0.8 * (1 + E('haste'));
     s.regen += E('regen');
     s.armor = Math.min(0.6, s.armor + E('guard') + this.perm('armor'));
@@ -355,15 +452,16 @@ export const ascent = {
     return Math.round(this.E('purse'));
   },
   headStart() {
-    return this.elvl('e_head') + this.perm('head');
+    return this.elvl('e_head') + this.perm('head') + this.om('head');
   },
   startWave() {
     if (this.trial) return 1;
     return 1 + Math.min(this.elvl('e_skip') * 3, Math.max(0, this.s.bestWave - 3));
   },
   // ---- Итог вылазки ----
-  commitRun(run, wave, kills, bosses) {
+  commitRun(run, wave, kills, bosses, hero) {
     const s = this.s;
+    const quests = this.checkQuests({ ...run, wave, kills, hero });
     this.gain(run.ash);
     s.souls += run.souls;
     s.kills += kills;
@@ -380,8 +478,9 @@ export const ascent = {
     }
     const ach = this.checkAch();
     const auto = s.auto && this.elvl('e_auto') ? this.autoSpend() : 0;
+    this.rollOmens(); // знамение действует одну вылазку, дальше — новый выбор
     this.save();
-    return { newBest, ach, trialDone, auto };
+    return { newBest, ach, trialDone, auto, quests };
   },
 };
 

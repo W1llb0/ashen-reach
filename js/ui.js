@@ -21,7 +21,7 @@ import { icon } from './icons.js';
 import { audio } from './audio.js';
 import { input } from './input.js';
 import { formatTime, formatNum, store } from './util.js';
-import { ascent, ASH_UPGRADES, EMBER_UPGRADES, UNLOCKS, ACHIEVEMENTS, HERO_COST, BRANCHES, RELICS, TRIALS, NODE_REQ, effectText } from './ascension.js';
+import { ascent, ASH_UPGRADES, EMBER_UPGRADES, UNLOCKS, ACHIEVEMENTS, HERO_COST, BRANCHES, RELICS, TRIALS, NODE_REQ, OMENS, effectText } from './ascension.js';
 import { fullscreen } from './fullscreen.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -479,8 +479,13 @@ export class UI {
       const b = $('#lvlBadge');
       b.dataset.pending = v > 0 ? '+' + v : '';
     });
-    const killV = g.mode === 'ascent' ? Math.floor(g.run.ash) : g.stats.kills;
-    this.set('kills', killV, (v) => ($('#kills').textContent = formatNum(v)));
+    // в «Восхождении» вместо убийств — пепел вылазки и множитель серии
+    const cm = g.mode === 'ascent' ? g.comboMult() : 1;
+    const killV = g.mode === 'ascent' ? formatNum(g.run.ash) + (cm > 1.15 ? ` ×${cm.toFixed(1)}` : '') : formatNum(g.stats.kills);
+    this.set('kills', killV, (v) => {
+      $('#kills').textContent = v;
+      $('#kills').parentElement.classList.toggle('combo', cm > 1.15);
+    });
     this.set('shield', p.shield ? 1 : p.s.shieldCd ? 0 : -1, (v) => {
       $('#shieldPip').className = 'shield-pip ' + (v === 1 ? 'on' : v === 0 ? 'off' : 'none');
     });
@@ -826,9 +831,10 @@ export class UI {
         <div class="counter">
           ${this.statStrip(g)}
           ${this.shopTabsHtml(g)}
-          <div class="wares">
-            ${['weapon', 'armor', 'ability'].map((slot) => this.stallHtml(g, slot)).join('')}
-            <div class="stall stall-relic ${this.shopTab === 'relic' ? 'on' : ''}">
+          ${this.forgeOn(g) ? '' : `<div class="shop-note">${icon('anvil', 16)} Кузня оружия, брони и способности откроется в Цитадели («Открытия»)</div>`}
+          <div class="wares ${this.forgeOn(g) ? '' : 'solo'}">
+            ${this.forgeOn(g) ? ['weapon', 'armor', 'ability'].map((slot) => this.stallHtml(g, slot)).join('') : ''}
+            <div class="stall stall-relic ${this.shopTab === 'relic' || !this.forgeOn(g) ? 'on' : ''}">
               <div class="stall-head">${icon('star', 20)}<div><b>Диковины</b><em>артефакты из склепа</em></div></div>
               <div class="stall-items">${g.shopOffers.map((o, i) => (o.kind === 'item' || o.kind === 'heal' ? this.wareHtml(g, o, i) : '')).join('')}</div>
             </div>
@@ -905,8 +911,14 @@ export class UI {
   }
 
   // Вкладки прилавков — на телефоне вместо длинного списка
+  // кузня есть всегда в обычном походе, а в «Восхождении» — только после открытия
+  forgeOn(g) {
+    return g.mode !== 'ascent' || ascent.unlocked('forge');
+  }
+
   shopTabsHtml(g) {
     const p = g.player;
+    if (!this.forgeOn(g)) return '';
     if (!this.shopTab) this.shopTab = 'weapon';
     const tabs = [['weapon', p.weapon.icon, 'Оружие'], ['armor', p.char.armor.icon, 'Броня'], ['ability', p.char.ability.icon, 'Сила'], ['relic', 'star', 'Диковины']];
     return `<div class="shop-tabs">${tabs.map(([k, ic, n]) => {
@@ -1068,17 +1080,42 @@ export class UI {
               <button class="btn btn-primary" data-act="go">${icon('sword', 20)} В вылазку</button>
             </div>
           </div>
+          ${this.omenHtml()}
           ${heat}
         </div>
+        ${this.questsHtml()}
         <div class="tabs asc-tabs">${tabs.map(([k, ic, n]) => `<button class="tab ${this.ascTab === k ? 'on' : ''}" data-tab="${k}">${icon(ic, 16)}<span>${n}</span>${badge(k) ? '<i class="dot"></i>' : ''}</button>`).join('')}</div>
         <div class="asc-body">${this.ascBody()}</div>
       </div>`;
     this.bindAscent(el, hero);
   }
 
+  // Знамение вылазки: одно из трёх, можно не брать
+  omenHtml() {
+    const S = ascent.s;
+    const cards = S.omenChoices.map((id) => OMENS.find((o) => o.id === id)).filter(Boolean).map((o) => `
+      <button class="omen ${S.omen === o.id ? 'on' : ''}" data-omen="${o.id}">${icon(o.icon, 20)}<div><b>${o.name}</b><span>${rich(o.desc)}</span></div>${S.omen === o.id ? '<i>выбрано</i>' : ''}</button>`).join('');
+    return `<div class="omens"><div class="omens-head">${icon('eye', 16)} Знамение вылазки <em>${S.omen ? 'действует одну вылазку' : 'выбери одно или иди без него'}</em></div><div class="omen-list">${cards}</div></div>`;
+  }
+
+  // Поручения: три цели с наградой, обновляются по выполнении
+  questsHtml() {
+    const S = ascent.s;
+    const rw = (r) => (r.souls ? `${icon('ghost', 14)} ${r.souls}` : r.embers ? `${icon('sun', 14)} ${r.embers}` : `${icon('flame', 14)} ${formatNum(r.ash)}`);
+    return `<div class="quests"><div class="quests-head">${icon('star', 16)} Поручения <em>выполнено: ${S.questsDone}</em></div><div class="quest-list">${S.quests.map((q) => {
+      const best = Math.min(q.n, q.best || 0);
+      return `<div class="quest"><div class="q-text">${ascent.questText(q, q.hero && charById(q.hero).name)}</div><div class="q-bar"><s style="width:${Math.round((best / q.n) * 100)}%"></s></div><div class="q-foot"><span>лучшее: ${formatNum(best)} / ${formatNum(q.n)}</span><b class="q-rw">${rw(q.reward)}</b></div></div>`;
+    }).join('')}</div></div>`;
+  }
+
   bindAscent(el, hero) {
     const S = ascent.s;
     const on = (sel, fn) => el.querySelectorAll(sel).forEach((b) => (b.onclick = () => fn(b)));
+    on('[data-omen]', (b) => this.click(() => {
+      S.omen = S.omen === b.dataset.omen ? null : b.dataset.omen;
+      ascent.save();
+      this.renderAscent();
+    }));
     on('[data-act=back]', () => this.click(() => this.toMenu('menu')));
     on('[data-act=go]', () => this.click(() => this.startAscentRun(null)));
     on('[data-act=harvest]', () => this.click(() => {
@@ -1319,6 +1356,8 @@ export class UI {
           ${cell('ghost', 'Душ', '+' + formatNum(r.souls))}
           ${cell('sword', 'Убийств', formatNum(g.stats.kills))}
         </div>
+        ${res.quests && res.quests.length ? `<div class="bsect asc-achnew"><em>Поручения выполнены</em><div class="bchips">${res.quests.map((q) => `<div class="bchip" style="--r:#7fe39a">${icon('star', 16)}<div><b>${ascent.questText(q, q.hero && charById(q.hero).name)}</b><span>${q.reward.souls ? `+${q.reward.souls} душ` : q.reward.embers ? `+${q.reward.embers} искр` : `+${formatNum(q.reward.ash)} пепла`}</span></div></div>`).join('')}</div></div>` : ''}
+        ${r.maxCombo >= 20 ? `<p class="asc-hint">Лучшая серия: <b class="n">${r.maxCombo}</b> убийств подряд</p>` : ''}
         ${res.trialDone ? `<div class="asc-trialdone">${icon('crown', 18)} Испытание «${res.trialDone.name}» пройдено: ${res.trialDone.reward}</div>` : ''}
         ${res.auto ? `<p class="asc-hint">Подмастерье вложил пепел в древо: +${res.auto} ур.</p>` : ''}
         ${res.ach.length ? `<div class="bsect asc-achnew"><em>Новые достижения</em><div class="bchips">${res.ach.map((a) => `<div class="bchip" style="--r:#ffd070">${icon(a.icon, 16)}<div><b>${a.name}</b><span>${a.desc}</span></div></div>`).join('')}</div></div>` : ''}

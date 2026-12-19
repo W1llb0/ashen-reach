@@ -204,9 +204,9 @@ export class Game {
     // «Восхождение»: враги с самого начала крепче — без вечной прокачки далеко не уйти
     if (this.mode === 'ascent') {
       const heat = ascent.heatBonus();
-      sc.hp *= 1.5 * (1 + 0.12 * heat);
+      sc.hp *= 1.5 * (1 + 0.12 * heat) * (1 + ascent.om('ehp'));
       sc.dmg *= 1.45 * (1 + 0.08 * heat);
-      sc.spd *= 1.05 * (ascent.trial === 'rush' ? 1.35 : 1);
+      sc.spd *= 1.05 * (ascent.trial === 'rush' ? 1.35 : 1) * (1 + ascent.om('espd'));
     }
     const ex = Math.max(0, this.wave - TOTAL_WAVES);
     if (ex) {
@@ -943,7 +943,7 @@ export class Game {
       const row = weightedPick(pool, (r) => r.w * (r.fresh ? 1.6 : 1));
       const pos = this.spawnPos();
       const cluster = row.type === 'drone' || row.type === 'mite' ? randInt(1, 2 + Math.floor(w / 5)) : 1;
-      const eliteChance = w >= 3 ? 0.008 + w * 0.0015 : 0;
+      const eliteChance = (w >= 3 ? 0.008 + w * 0.0015 : 0) * (this.mode === 'ascent' ? ascent.om('elite') || 1 : 1);
       for (let i = 0; i < cluster; i++) this.spawnEnemy(row.type, pos.x + rand(-40, 40), pos.y + rand(-40, 40), i === 0 && chance(eliteChance));
     }
   }
@@ -1900,7 +1900,7 @@ export class Game {
     if (this.mode === 'ascent') {
       // волна засчитывается, только если её прошли до конца
       const reached = Math.max(0, this.wavePhase === 'fight' ? this.wave - 1 : this.wave);
-      const res = ascent.commitRun(this.run, reached, this.stats.kills, this.run.bosses);
+      const res = ascent.commitRun(this.run, reached, this.stats.kills, this.run.bosses, this.player.char.id);
       this.ui.showAscentResult(this, { ...res, wave: reached });
       return;
     }
@@ -1910,9 +1910,24 @@ export class Game {
   // награды «Восхождения» за врагов
   ascentReward(e) {
     if (this.mode !== 'ascent') return;
+    // серия убийств: каждый враг в пределах 2.5 сек. после прошлого растит множитель пепла
+    const r = this.run;
+    r.combo = this.time - (r.lastKill || -9) < 2.5 ? (r.combo || 0) + 1 : 1;
+    r.lastKill = this.time;
+    r.maxCombo = Math.max(r.maxCombo || 0, r.combo);
+    if (r.combo === 50 || r.combo === 100 || r.combo === 200) this.toast(`Серия ${r.combo}! Пепел ×${this.comboMult().toFixed(1)}`, '#ffb070');
     // чем глубже волна, тем щедрее пепел — есть смысл пробиваться дальше
-    this.run.ash += e.xp * 1.6 * (1 + 0.2 * (this.wave - 1)) * ascent.ashMult();
-    if (e.elite) this.run.souls += ascent.soulMult();
+    r.ash += e.xp * 1.6 * (1 + 0.2 * (this.wave - 1)) * ascent.ashMult() * this.comboMult();
+    if (e.elite) {
+      r.souls += ascent.soulMult();
+      r.elites = (r.elites || 0) + 1;
+    }
+  }
+
+  comboMult() {
+    const r = this.run;
+    if (!r || !r.combo || this.time - (r.lastKill || -9) > 2.5) return 1;
+    return 1 + Math.min(2, r.combo * 0.02);
   }
 
   // ---------- Опыт и подбираемое ----------
