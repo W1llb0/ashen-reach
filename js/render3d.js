@@ -7,7 +7,8 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { assets } from './assets.js';
-import { groundTile } from './sprites.js';
+import { groundTile, lavaTile } from './sprites.js';
+import { BIOMES } from './biomes.js';
 import { input } from './input.js';
 import { ARENA } from './game.js';
 import { charById } from './characters.js';
@@ -657,7 +658,8 @@ export class View3D {
     this.target = new THREE.Vector3(AU / 2, 0, AU / 2);
 
     // свет: холодная луна, небо/земля, тёплый факел героя
-    scene.add(new THREE.HemisphereLight('#7a7f9e', '#4a2422', 1.15));
+    this.hemi = new THREE.HemisphereLight('#7a7f9e', '#4a2422', 1.15);
+    scene.add(this.hemi);
     const moon = (this.moon = new THREE.DirectionalLight('#a9b6e6', 1.9));
     moon.castShadow = true;
     moon.shadow.mapSize.set(2048, 2048);
@@ -683,7 +685,7 @@ export class View3D {
     this.dummy = new THREE.Object3D();
     this.filterOn = false;
 
-    this.buildWorld();
+    this.setBiome('grave');
     this.buildFX();
     this.composer = new EffectComposer(r);
     this.renderPass = new RenderPass(scene, this.camera);
@@ -721,11 +723,36 @@ export class View3D {
   }
 
   // ---------- Мир ----------
-  buildWorld() {
-    const scene = this.scene;
+  // Смена земли: старый мир убирается, новый строится со своим светом и декором
+  setBiome(id) {
+    const B = BIOMES[id] || BIOMES.grave;
+    if (this.biome === B) return;
+    this.biome = B;
+    if (this.worldGroup) this.scene.remove(this.worldGroup);
+    this.worldGroup = new THREE.Group();
+    this.scene.add(this.worldGroup);
+    this.tintCache = new Map();
+    this.ritualRings = [];
+    this.lavaMat = null;
+    this.lavaPools = [];
+    const sc = this.scene;
+    sc.background = new THREE.Color(B.sky);
+    sc.fog.color.set(B.fog);
+    sc.fog.density = 0.019 * B.fogK;
+    this.hemi.color.set(B.hemi[0]);
+    this.hemi.groundColor.set(B.hemi[1]);
+    this.hemi.intensity = B.hemi[2];
+    this.moon.color.set(B.moon[0]);
+    this.moon.intensity = B.moon[1];
+    this.renderer.toneMappingExposure = B.exposure;
+    this.buildWorld(B);
+  }
+
+  buildWorld(B) {
+    const scene = this.worldGroup;
     const R = rng(1337);
     // земля
-    const gTex = new THREE.CanvasTexture(groundTile(512));
+    const gTex = new THREE.CanvasTexture(groundTile(512, B.ground));
     gTex.colorSpace = THREE.SRGBColorSpace;
     gTex.wrapS = gTex.wrapT = THREE.RepeatWrapping;
     const G = AU + 90;
@@ -749,7 +776,19 @@ export class View3D {
     });
     macro.wrapS = macro.wrapT = THREE.RepeatWrapping;
     macro.repeat.set(G / 45, G / 45);
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(G, G), new THREE.MeshStandardMaterial({ map: gTex, aoMap: macro, aoMapIntensity: 1, color: new THREE.Color(1.45, 1.22, 1.18), roughness: 0.97, metalness: 0 }));
+    const gMat = new THREE.MeshStandardMaterial({ map: gTex, aoMap: macro, aoMapIntensity: 1, color: new THREE.Color(...B.ground.tint), roughness: 0.97, metalness: 0 });
+    if (B.ground.lava) {
+      // трещины лавы светятся и «дышат»
+      const lt = new THREE.CanvasTexture(lavaTile(512));
+      lt.colorSpace = THREE.SRGBColorSpace;
+      lt.wrapS = lt.wrapT = THREE.RepeatWrapping;
+      lt.repeat.copy(gTex.repeat).multiplyScalar(0.35);
+      gMat.emissiveMap = lt;
+      gMat.emissive = new THREE.Color('#ff6a18');
+      gMat.emissiveIntensity = 0.8;
+      this.lavaMat = gMat;
+    }
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(G, G), gMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(AU / 2, 0, AU / 2);
     ground.receiveShadow = true;
@@ -768,9 +807,55 @@ export class View3D {
     band(AU + 22.5, AU / 2, 45, AU);
 
     this.grassTime = { value: 0 };
-    this.buildRocks(R);
+    this.buildRocks(R, B);
     this.buildDecor(R);
-    this.buildBorder();
+    if (B.shards) this.buildShards(R);
+    if (B.lavaPools) this.buildLavaPools(R);
+    this.buildBorder(B);
+  }
+
+  // ледяные кристаллы Ледяной пустоши
+  buildShards(R) {
+    const geo = new THREE.OctahedronGeometry(1, 0);
+    const mat = new THREE.MeshStandardMaterial({ color: '#bfe6ff', emissive: '#2a6a9a', emissiveIntensity: 0.7, roughness: 0.15, metalness: 0.1, flatShading: true });
+    const N = 180;
+    const inst = new THREE.InstancedMesh(geo, mat, N);
+    const d = this.dummy;
+    const C = AU / 2;
+    let i = 0;
+    for (let k = 0; k < 30 && i < N; k++) {
+      let cx = R() * AU, cz = R() * AU;
+      if ((cx - C) ** 2 + (cz - C) ** 2 < 100) cx += 14;
+      const n = 3 + Math.floor(R() * 5);
+      for (let j = 0; j < n && i < N; j++) {
+        d.position.set(cx + (R() - 0.5) * 2.4, 0, cz + (R() - 0.5) * 2.4);
+        d.rotation.set((R() - 0.5) * 0.6, R() * TAU, (R() - 0.5) * 0.6);
+        const sz = 0.18 + R() * 0.35;
+        d.scale.set(sz, sz * (2.2 + R() * 2.2), sz);
+        d.updateMatrix();
+        inst.setMatrixAt(i++, d.matrix);
+      }
+    }
+    inst.count = i;
+    inst.castShadow = true;
+    this.worldGroup.add(inst);
+  }
+
+  // озёра лавы Огненного разлома
+  buildLavaPools(R) {
+    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff5a10').multiplyScalar(1.6), toneMapped: false, fog: true });
+    const C = AU / 2;
+    for (let k = 0; k < 22; k++) {
+      let x = R() * AU, z = R() * AU;
+      if ((x - C) ** 2 + (z - C) ** 2 < 120) continue;
+      const r = 0.8 + R() * 2.2;
+      const m = new THREE.Mesh(new THREE.CircleGeometry(r, 18), mat);
+      m.rotation.x = -Math.PI / 2;
+      m.scale.set(1, 0.6 + R() * 0.6, 1);
+      m.position.set(x, 0.025, z);
+      this.worldGroup.add(m);
+      this.glows.push({ x, y: 0.2, z, s: r * 2.6, c: this.col('#ff6a20'), ph: R() * 10 });
+    }
   }
 
   buildGrass(R) {
@@ -823,12 +908,12 @@ export class View3D {
     }
     inst.receiveShadow = true;
     inst.frustumCulled = false;
-    this.scene.add(inst);
+    this.worldGroup.add(inst);
   }
 
-  buildRocks(R) {
+  buildRocks(R, B) {
     const geo = new THREE.DodecahedronGeometry(1, 0);
-    const mat = new THREE.MeshStandardMaterial({ color: '#5a5448', roughness: 0.92, flatShading: true });
+    const mat = new THREE.MeshStandardMaterial({ color: B.rock, roughness: 0.92, flatShading: true });
     const N = 420;
     const inst = new THREE.InstancedMesh(geo, mat, N);
     const d = this.dummy;
@@ -842,7 +927,7 @@ export class View3D {
     }
     inst.receiveShadow = true;
     inst.castShadow = true;
-    this.scene.add(inst);
+    this.worldGroup.add(inst);
   }
 
   place(name, x, z, s = 1, rot = 0) {
@@ -852,9 +937,23 @@ export class View3D {
     o.position.set(x, 0, z);
     o.scale.setScalar(s);
     o.rotation.y = rot;
+    const tint = this.biome && this.biome.decorTint;
+    if (tint) {
+      // снег или копоть на декоре: подменяем материалы оттенёнными копиями
+      o.traverse((c) => {
+        if (!c.isMesh) return;
+        let m = this.tintCache.get(c.material);
+        if (!m) {
+          m = c.material.clone();
+          m.color.lerp(new THREE.Color(tint.color), tint.k);
+          this.tintCache.set(c.material, m);
+        }
+        c.material = m;
+      });
+    }
     o.updateMatrixWorld(true);
     o.traverse((c) => (c.matrixAutoUpdate = false));
-    this.scene.add(o);
+    this.worldGroup.add(o);
     return o;
   }
 
@@ -903,7 +1002,6 @@ export class View3D {
       }
       this.place('shrine_candles', x, z, 1.2, R() * TAU);
       this.glows.push({ x, y: 0.9, z, s: 2.4, c: this.col('#ff7a40'), ph: R() * 10 });
-      this.ritualRings = this.ritualRings || [];
       this.ritualRings.push({ x, z, r: r * 2 });
     }
     // мёртвые деревья
@@ -918,11 +1016,11 @@ export class View3D {
       const [x, z] = rpos();
       this.place(bones[Math.floor(R() * 3)], x, z, 1 + R() * 0.6, R() * TAU);
     }
-    this.glowLayer = new FXLayer(TEX.orb, this.glows.length + 4, { depthTest: true, order: 5 });
-    this.scene.add(this.glowLayer.mesh);
+    this.glowLayer = new FXLayer(TEX.orb, this.glows.length + 64, { depthTest: true, order: 5 });
+    this.worldGroup.add(this.glowLayer.mesh);
   }
 
-  buildBorder() {
+  buildBorder(B) {
     // каменные столбы по краю арены и золотая черта
     const src = assets.decor.pillar;
     let geo = null, mat = null;
@@ -951,13 +1049,13 @@ export class View3D {
         }
       inst.castShadow = true;
       inst.receiveShadow = true;
-      this.scene.add(inst);
+      this.worldGroup.add(inst);
     }
-    const lineMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff3040').multiplyScalar(1.6), toneMapped: false });
+    const lineMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(B.border).multiplyScalar(1.6), toneMapped: false });
     const mk = (w, d, x, z) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), lineMat);
       m.position.set(x, 0.03, z);
-      this.scene.add(m);
+      this.worldGroup.add(m);
     };
     mk(AU, 0.12, AU / 2, 0.6);
     mk(AU, 0.12, AU / 2, AU - 0.6);
@@ -1869,6 +1967,7 @@ export class View3D {
     }
 
     // мерцающие свечи и фонари
+    if (this.lavaMat) this.lavaMat.emissiveIntensity = 0.75 + Math.sin(this.time * 1.7) * 0.2;
     const gl = this.glowLayer;
     gl.begin();
     for (const w of this.glows) {

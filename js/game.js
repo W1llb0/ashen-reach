@@ -10,6 +10,7 @@ import { newForge, rollForge, forgePrice, forgeStep, MAX_FORGE } from './forge.j
 import { rollChoices, applyChoice } from './upgrades.js';
 import { KITS, kitOf, castLightning } from './heroes.js';
 import { rollEvent, updateEvent, endEvent } from './events.js';
+import { BIOMES, BIOME_IDS, actOf } from './biomes.js';
 
 export const ARENA = 3200;
 const CELL = 64;
@@ -97,6 +98,10 @@ export class Game {
   start(charId, weaponId) {
     const ch = charById(charId);
     this.weaponId = weaponId;
+    // порядок земель на забег: первая — случайная, дальше меняются по актам
+    const first = pick(BIOME_IDS);
+    this.biomeOrder = [first, ...BIOME_IDS.filter((b) => b !== first).sort(() => Math.random() - 0.5)];
+    this.biome = null;
     this.endless = false;
     this.event = null;
     this.enemies.length = this.bullets.length = this.projs.length = 0;
@@ -139,8 +144,18 @@ export class Game {
     return n > TOTAL_WAVES ? n % 5 === 0 : isBossWave(n);
   }
 
+  biomeFor(n) {
+    return this.biomeOrder[actOf(n) % this.biomeOrder.length];
+  }
+
   startWave(n) {
     this.wave = n;
+    const bio = this.biomeFor(n);
+    const newLand = this.biome && this.biome !== bio;
+    if (this.biome !== bio) {
+      this.biome = bio;
+      if (this.view) this.view.setBiome(bio);
+    }
     this.waveT = 0;
     this.wavePhase = 'fight';
     this.waveDur = this.isBoss(n) ? Infinity : waveDuration(n);
@@ -166,6 +181,7 @@ export class Game {
     else if (BOSS_WAVES[n]) sub = 'Мини-босс: ' + BOSSES[BOSS_WAVES[n]].name;
     else if (n > TOTAL_WAVES && this.isBoss(n)) sub = 'Страж бесконечности';
     if (this.event) sub = `${this.event.def.name}: ${this.event.def.goal}`;
+    if (newLand) sub = `Новые земли: ${BIOMES[bio].name} · ${sub}`;
     this.ui.waveBanner(n, this.endless ? '∞' : TOTAL_WAVES, sub, this.isBoss(n), this.event);
   }
 
@@ -410,8 +426,17 @@ export class Game {
       this.emberT += this.state === 'menu' ? 0.05 : 0.12;
       const R = this.viewRadius();
       const x = this.cam.x + rand(-R, R), y = this.cam.y + rand(-R * 0.7, R * 0.7);
-      const fly = Math.random() < 0.3;
-      this.particles.add({ t: 0, x, y, vx: rand(-14, 14), vy: fly ? rand(6, 22) : rand(-45, -20), life: rand(2.5, 5), max: 0, size: fly ? rand(2.5, 4) : rand(2.5, 4.5), color: fly ? '#6e6672' : '#ff5a2a', drag: 0 });
+      const air = (BIOMES[this.biome] || BIOMES.grave).air;
+      if (air === 'snow') {
+        // снег падает сверху и медленно кружит
+        this.particles.add({ t: 0, x, y, vx: rand(-20, 20), vy: rand(-8, 8), h: rand(5, 9), vh: rand(-1.6, -0.9), life: rand(4, 7), max: 0, size: rand(2.5, 4.2), color: '#eef4ff', drag: 0 });
+        if (Math.random() < 0.6) continue;
+      } else if (air === 'embers') {
+        this.particles.add({ t: 0, x, y, vx: rand(-18, 18), vy: rand(-18, 18), h: rand(0.1, 0.6), vh: rand(0.8, 2.2), life: rand(2, 4), max: 0, size: rand(2.2, 3.8), color: Math.random() < 0.3 ? '#ffd070' : '#ff5a1a', drag: 0 });
+      } else {
+        const fly = Math.random() < 0.3;
+        this.particles.add({ t: 0, x, y, vx: rand(-14, 14), vy: fly ? rand(6, 22) : rand(-45, -20), life: rand(2.5, 5), max: 0, size: fly ? rand(2.5, 4) : rand(2.5, 4.5), color: fly ? '#6e6672' : '#ff5a2a', drag: 0 });
+      }
     }
   }
 
@@ -1954,7 +1979,7 @@ export class Game {
 
   // Переброс даров стоит золота и дорожает, если перебрасывать подряд
   choiceRerollPrice() {
-    return Math.round((5 + this.wave * 1.5) * (1 + this.choiceRerolls * 0.8));
+    return Math.round((5 + this.wave * 1.5) * (1 + (this.choiceRerolls || 0) * 0.8));
   }
 
   reroll(isChest) {

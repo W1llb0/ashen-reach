@@ -151,10 +151,12 @@ export function starTile(size, count, maxR, alpha) {
 }
 
 // Тайл земли ночной степи: бесшовный, с пятнами, травой и камешками
-export function groundTile(size) {
+const GROUND_DEFAULT = { base: '#211a11', patches: ['#2c3418', '#352614', '#1a2414', '#3a2f1c', '#22180e'], specks: ['#2e2818', '#1d1910', '#36321c', '#0d0b07', '#3a2c18'], grass: ['rgba(96,108,52,0.6)', 'rgba(124,110,60,0.5)'], stone: '#3a3428' };
+
+export function groundTile(size, pal = GROUND_DEFAULT) {
   const c = makeCanvas(size, size);
   const x = c.getContext('2d');
-  x.fillStyle = '#211a11';
+  x.fillStyle = pal.base;
   x.fillRect(0, 0, size, size);
   const wrap = (px, py, rad, fn) => {
     for (let ox = -1; ox <= 1; ox++)
@@ -164,7 +166,7 @@ export function groundTile(size) {
         fn(gx, gy);
       }
   };
-  const patches = ['#2c3418', '#352614', '#1a2414', '#3a2f1c', '#22180e'];
+  const patches = pal.patches;
   for (let i = 0; i < 46; i++) {
     const [r, g, b] = hexToRgb(patches[i % patches.length]);
     const px = Math.random() * size, py = Math.random() * size, rad = 40 + Math.random() * 130;
@@ -177,7 +179,7 @@ export function groundTile(size) {
       x.fillRect(gx - rad, gy - rad, rad * 2, rad * 2);
     });
   }
-  const specks = ['#2e2818', '#1d1910', '#36321c', '#0d0b07', '#3a2c18'];
+  const specks = pal.specks;
   for (let i = 0; i < 2600; i++) {
     x.fillStyle = specks[i % specks.length];
     x.globalAlpha = 0.35 + Math.random() * 0.5;
@@ -188,7 +190,7 @@ export function groundTile(size) {
   // пучки степной травы
   for (let i = 0; i < 260; i++) {
     const px = Math.random() * size, py = Math.random() * size;
-    const col = Math.random() < 0.5 ? 'rgba(96,108,52,0.6)' : 'rgba(124,110,60,0.5)';
+    const col = Math.random() < 0.5 ? pal.grass[0] : pal.grass[1];
     wrap(px, py, 10, (gx, gy) => {
       x.strokeStyle = col;
       x.lineWidth = 1;
@@ -211,7 +213,7 @@ export function groundTile(size) {
       x.beginPath();
       x.ellipse(gx + 1, gy + 1.5, r, r * 0.7, 0, 0, TAU);
       x.fill();
-      x.fillStyle = '#3a3428';
+      x.fillStyle = pal.stone;
       x.beginPath();
       x.ellipse(gx, gy, r, r * 0.7, 0, 0, TAU);
       x.fill();
@@ -220,6 +222,39 @@ export function groundTile(size) {
       x.ellipse(gx - r * 0.3, gy - r * 0.25, r * 0.4, r * 0.25, 0, 0, TAU);
       x.fill();
     });
+  }
+  return c;
+}
+
+// Светящиеся трещины лавы (карта свечения для земли Огненного разлома), бесшовная
+export function lavaTile(size) {
+  const c = makeCanvas(size, size);
+  const x = c.getContext('2d');
+  x.fillStyle = '#000';
+  x.fillRect(0, 0, size, size);
+  x.lineCap = 'round';
+  x.lineJoin = 'round';
+  for (let k = 0; k < 6; k++) {
+    let px = Math.random() * size, py = Math.random() * size;
+    let a = Math.random() * TAU;
+    const pts = [[px, py]];
+    const n = 6 + ((Math.random() * 8) | 0);
+    for (let i = 0; i < n; i++) {
+      a += (Math.random() - 0.5) * 1.4;
+      const l = 10 + Math.random() * 26;
+      px += Math.cos(a) * l;
+      py += Math.sin(a) * l;
+      pts.push([px, py]);
+    }
+    for (let ox = -1; ox <= 1; ox++)
+      for (let oy = -1; oy <= 1; oy++)
+        for (const [w, col] of [[9, 'rgba(255,70,10,0.14)'], [3.5, 'rgba(255,110,30,0.55)'], [1.4, 'rgba(255,200,120,0.85)']]) {
+          x.strokeStyle = col;
+          x.lineWidth = w;
+          x.beginPath();
+          pts.forEach(([qx, qy], i) => (i ? x.lineTo(qx + ox * size, qy + oy * size) : x.moveTo(qx + ox * size, qy + oy * size)));
+          x.stroke();
+        }
   }
   return c;
 }

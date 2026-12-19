@@ -37,7 +37,7 @@ export const WEAPON_FAMS = {
     name: 'Гроза', gen: 'Грозы', icon: 'chain', color: '#a8c8ff',
     step: '+8% шанса ударить цепной молнией',
     apply: (p) => (s(p).chain += 0.08),
-    legend: { name: 'Гнев небес', desc: 'Каждые 2.5 сек. молния с неба бьёт ближайшего врага (×3 урона)' },
+    legend: { name: 'Гнев небес', desc: 'Раз в 2.5 сек. молния с неба (×3 урона)' },
     legendApply: (p) => (p.flags.skyWrath = true),
   },
   blood: {
@@ -81,14 +81,14 @@ export const ARMOR_FAMS = {
   },
   thorns: {
     name: 'Шипы', gen: 'Шипов', icon: 'spikes', color: '#d6ff6b',
-    step: 'Получая удар, ранит врагов вокруг (+80% урона героя)',
+    step: 'Удар по тебе ранит всех рядом (80% урона)',
     apply: (p) => (s(p).thorns += 0.8),
     legend: { name: 'Железная дева', desc: 'Получая удар, выпускает кольцо из 18 шипов' },
     legendApply: (p) => (s(p).retaliate = 1),
   },
   rune: {
     name: 'Руны', gen: 'Рун', icon: 'hexshield', color: '#8cf0ff',
-    step: 'Руна-щит поглощает удар (восстановление −2 сек.), −5% перезарядки способности',
+    step: 'Руна-щит поглощает удар, −5% перезарядки',
     apply: (p) => { s(p).shieldCd = s(p).shieldCd ? Math.max(4, s(p).shieldCd - 2) : 14; p.shield = 1; s(p).cdMult *= 0.95; },
     legend: { name: 'Рунная вспышка', desc: 'Разбитая руна взрывается и отбрасывает врагов' },
     legendApply: (p) => (p.flags.runeBurst = true),
@@ -113,16 +113,16 @@ export const ABILITY_FAMS = {
   },
   power: {
     name: 'Мощь', gen: 'Мощи', icon: 'burst', color: '#ffb060',
-    step: '+20% силы способности (урон, число призывов)',
+    step: '+20% силы способности',
     apply: (p) => (p.abil.power += 0.2),
-    legend: { name: 'Отголосок', desc: 'Через 2 сек. способность срабатывает ещё раз с половиной силы' },
+    legend: { name: 'Отголосок', desc: 'Способность повторяется через 2 сек. (50% силы)' },
     legendApply: (p) => (p.flags.abilityEcho = true),
   },
   dur: {
     name: 'Стойкость', gen: 'Стойкости', icon: 'hourglass', color: '#c8a0ff',
     step: '+15% длительности способности',
     apply: (p) => (p.abil.dur += 0.15),
-    legend: { name: 'Сила воли', desc: 'Способность лечит на 15% здоровья и даёт 1.5 сек. неуязвимости' },
+    legend: { name: 'Сила воли', desc: 'Способность лечит 15% и даёт 1.5 сек. неуязвимости' },
     legendApply: (p) => (p.flags.willpower = true),
   },
 };

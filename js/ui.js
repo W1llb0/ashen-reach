@@ -23,6 +23,8 @@ import { input } from './input.js';
 import { formatTime, formatNum, store } from './util.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
+// Числа в описаниях выделяются: «+12%», «×2», «3 сек.» читаются с одного взгляда
+const rich = (t) => String(t).replace(/([+−\-×]?\d+(?:[.,]\d+)?(?:\s?%|\s?сек\.|\s?HP)?)/g, '<b class="n">$1</b>');
 
 export class UI {
   constructor() {
@@ -542,7 +544,7 @@ export class UI {
           <span class="card-icon">${icon(u.icon, 40, 1.8)}</span>
           <span class="card-name">${u.name}</span>
           <span class="card-tag">${u.cap ? '★ Вершина пути · ' : ''}${u.tag}${have ? ` · есть ×${have}` : ''}</span>
-          <span class="card-desc">${u.desc(c.mult, p)}</span>
+          <span class="card-desc">${rich(u.desc(c.mult, p))}</span>
         </button>`;
       })
       .join('');
@@ -773,16 +775,17 @@ export class UI {
         </div>
         <div class="counter">
           ${this.statStrip(g)}
+          ${this.shopTabsHtml(g)}
           <div class="wares">
             ${['weapon', 'armor', 'ability'].map((slot) => this.stallHtml(g, slot)).join('')}
-            <div class="stall stall-relic">
+            <div class="stall stall-relic ${this.shopTab === 'relic' ? 'on' : ''}">
               <div class="stall-head">${icon('star', 20)}<div><b>Диковины</b><em>артефакты из склепа</em></div></div>
               <div class="stall-items">${g.shopOffers.map((o, i) => (o.kind === 'item' || o.kind === 'heal' ? this.wareHtml(g, o, i) : '')).join('')}</div>
             </div>
           </div>
           <div class="lobby-actions">
             <button class="btn btn-ghost btn-sm" data-act="gear">${icon('shield', 18)} Снаряжение</button>
-            <button class="btn btn-ghost btn-sm" data-act="reroll" ${g.gold < rp ? 'disabled' : ''}>${icon('dice', 18)} Другой товар · ${rp === 0 ? 'бесплатно' : `${icon('coin', 15)} ${rp}`}</button>
+            <button class="btn btn-ghost btn-sm" data-act="reroll" ${g.gold < rp ? 'disabled' : ''}>${icon('dice', 18)} Обновить · ${rp === 0 ? 'даром' : `${icon('coin', 15)} ${rp}`}</button>
             <button class="btn btn-primary" data-act="next">${icon('sword', 20)} В путь — волна ${next}</button>
           </div>
         </div>
@@ -812,6 +815,10 @@ export class UI {
       } else this.say(g, 'poor');
     };
     el.querySelector('[data-act=next]').onclick = () => this.click(() => g.leaveShop());
+    el.querySelectorAll('.shop-tab').forEach((b) => (b.onclick = () => this.click(() => {
+      this.shopTab = b.dataset.tab;
+      this.renderShop(g);
+    })));
     el.querySelector('[data-act=gear]').onclick = () => this.click(() => {
       this.gearOpen = !this.gearOpen;
       el.querySelector('.gear').classList.toggle('open', this.gearOpen);
@@ -847,13 +854,24 @@ export class UI {
     }).join('')}</div>`;
   }
 
+  // Вкладки прилавков — на телефоне вместо длинного списка
+  shopTabsHtml(g) {
+    const p = g.player;
+    if (!this.shopTab) this.shopTab = 'weapon';
+    const tabs = [['weapon', p.weapon.icon, 'Оружие'], ['armor', p.char.armor.icon, 'Броня'], ['ability', p.char.ability.icon, 'Сила'], ['relic', 'star', 'Диковины']];
+    return `<div class="shop-tabs">${tabs.map(([k, ic, n]) => {
+      const can = g.shopOffers.some((o) => (k === 'relic' ? o.kind !== 'forge' : o.kind === 'forge' && o.slot === k) && g.offerAvailable(o) && g.gold >= g.offerPrice(o));
+      return `<button class="shop-tab ${this.shopTab === k ? 'on' : ''}" data-tab="${k}">${icon(ic, 18)}${n}${can ? '<i>●</i>' : ''}</button>`;
+    }).join('')}</div>`;
+  }
+
   stallHtml(g, slot) {
     const p = g.player;
     const f = p.forge[slot];
     const r = rarityOf(f.lvl);
     const ic = slot === 'weapon' ? p.weapon.icon : slot === 'ability' ? p.char.ability.icon : p.char.armor.icon;
     const cards = g.shopOffers.map((o, i) => (o.kind === 'forge' && o.slot === slot ? this.wareHtml(g, o, i) : '')).join('');
-    return `<div class="stall" style="--r:${r.color}">
+    return `<div class="stall ${this.shopTab === slot ? 'on' : ''}" style="--r:${r.color}">
       <div class="stall-head">${icon(ic, 20)}<div><b>${forgeName(p, slot)}</b><em>${slot === 'weapon' ? 'Оружие' : slot === 'ability' ? 'Способность' : 'Броня'} · ${r.name}${f.lvl ? ` · ${f.lvl}/${MAX_FORGE}` : ''}</em></div></div>
       <div class="stall-items">${cards || '<div class="muted stall-max">Предел мастерства достигнут</div>'}</div>
     </div>`;
@@ -874,13 +892,13 @@ export class UI {
       kicker = `${o.slot === 'weapon' ? 'Закалка' : o.slot === 'ability' ? 'Обряд' : 'Укрепление'} · ступень ${n + 1}${n + 1 === LEGEND_AT ? ' · легенда' : ''}`;
       const cur = rarityOf(p.forge[o.slot].lvl);
       name = next !== cur ? `${fam.name} <span class="to" style="color:${next.color}">→ ${next.name}</span>` : fam.name;
-      desc = stepDesc(p, o.slot, o.fam);
+      desc = rich(fam.step) + (n + 1 === LEGEND_AT ? `<em class="leg">★ ${fam.legend.name}: ${fam.legend.desc}</em>` : '');
     } else if (o.kind === 'heal') {
       color = '#ff6a7a';
       ic = 'heart';
       kicker = `Здоровье ${Math.ceil(p.hp)} / ${Math.round(p.s.maxHp)}`;
       name = 'Отвар знахаря';
-      desc = 'Восстанавливает 50% здоровья. Между волнами раны заживают лишь наполовину.';
+      desc = rich('Лечит 50% здоровья');
     } else {
       const t = TIERS[o.tier];
       const have = p.itemCount[o.id] || 0;
@@ -888,7 +906,7 @@ export class UI {
       ic = o.icon;
       kicker = `${t.name}${have ? ` · есть ×${have}` : ''}`;
       name = o.name;
-      desc = o.desc;
+      desc = rich(o.desc);
     }
     return `<div class="ware ${!avail ? 'sold' : ''} ${can ? 'can' : ''}" style="--r:${color};--d:${i * 60}ms">
       <span class="ware-ico">${icon(ic, 24, 1.7)}</span>
